@@ -838,8 +838,10 @@ export class TranslationDriver {
       // Scanned pages left unread (a failed page) keep Translate page on,
       // so another run reads just those.
       const unread = pdf && (this.environment.hasUnreadText?.() ?? false);
+      // A page with no text to translate is as complete as one whose texts
+      // are all translated (D250): since D234, a page that is not in the
+      // source language's script has none.
       state.translationComplete =
-        result.total > 0 &&
         !unread &&
         coordinator.isResultCurrent(result) &&
         isCompleteReplicaTranslationResult(result);
@@ -851,8 +853,15 @@ export class TranslationDriver {
       const scannedNote = pdf && translated ? this.environment.scannedPagesNote?.() : undefined;
       if (scannedNote) {
         setStatus(scannedNote, 'warning');
-      } else if (pdf && translated && result.total === 0 && !unread) {
-        setStatus(UI_STRINGS.statusPdfNoText, 'warning');
+      } else if (translated && result.total === 0 && !unread) {
+        setStatus(
+          !pdf
+            ? UI_STRINGS.statusPageNoTextInSource
+            : (state.snapshot?.records.length ?? 0) > 0
+              ? UI_STRINGS.statusPdfNoTextInSource
+              : UI_STRINGS.statusPdfNoText,
+          pdf ? 'warning' : 'success',
+        );
       } else if (state.translationComplete) {
         setStatus(
           this.environment.isPdfShown?.()

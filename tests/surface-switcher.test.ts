@@ -76,6 +76,14 @@ describe('SurfaceSwitcher', () => {
     expect(harness.statuses).toEqual([]);
   });
 
+  it('closes the panel of its own window when its pinned tab moved to another (D250)', async () => {
+    const harness = setup();
+    harness.state.capturedPageIdentity = { ...IDENTITY, windowId: 2 };
+    harness.state.panelWindowId = 1;
+    await harness.switcher.openDetachedWindow();
+    expect(harness.calls.at(-1)).toBe('close:1');
+  });
+
   it('asks for a page first and reports a panel that would not close', async () => {
     const harness = setup({ canClose: false });
     await harness.switcher.openDetachedWindow();

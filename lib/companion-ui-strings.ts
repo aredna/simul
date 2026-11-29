@@ -134,6 +134,8 @@ export const UI_STRINGS = {
     'Automatic translation is complete. Simul translates new live changes when they arrive.',
   statusTranslationComplete:
     'Translation is complete. Simul translates new live changes when they arrive.',
+  statusPageNoTextInSource:
+    'Simul found no text in the source language on this page. Simul translates new live changes when they arrive.',
   statusTranslationCancelledKept:
     'The translation was cancelled. Simul kept the text that it translated before.',
   statusLiveSourceRestored:
@@ -204,6 +206,7 @@ export const UI_STRINGS = {
   statusPdfReaderFailed: 'Simul’s PDF reader could not start.',
   statusPdfFileReadFailed: 'Simul could not read this file. Select it again.',
   statusPdfNoText: 'Simul found no text in this PDF.',
+  statusPdfNoTextInSource: 'Simul found no text in the source language in this PDF.',
   statusPdfScannedNoMethod:
     'Simul did not read the scanned pages. In Options, under Image reading priority, enable “Tesseract.js (local)”.',
   statusPdfScannedUnsupported:
@@ -389,6 +392,8 @@ export const UI_STRINGS = {
   imageEnableLabel: 'Translate text inside images (local, experimental)',
   imageAccessibilityHint:
     'Accessibility text works without image access. Grant image access only if you want local pixel OCR as a fallback.',
+  imageAccessMissingHint:
+    'Simul must have image access to read the text inside images.',
   imageCheckingAccess: 'Checking Chrome image access…',
   imageOnByDefault:
     'On by default. Pixel OCR waits for image access. Visible image pixels do not leave this device, and Simul discards them after OCR.',

@@ -45,6 +45,7 @@ function setup(options: {
   documentLanguage?: string;
   text?: string;
   translate?: () => Promise<ReplicaTranslationRunResult>;
+  pdf?: boolean;
 } = {}) {
   const state = new CompanionState({ isDetachedWindow: false });
   state.preferences = withViewSettings(state.preferences, {
@@ -100,6 +101,7 @@ function setup(options: {
     syncComposerPanel: () => events.push('composer-synced'),
     onPairPrepared: () => events.push('pair-prepared'),
     onTranslationSettled: () => events.push('settled'),
+    ...(options.pdf ? { isPdfShown: () => true } : {}),
   });
   return {
     driver,
@@ -275,6 +277,31 @@ describe('TranslationDriver page translation', () => {
     expect(harness.events).toContain('settled');
     expect(harness.statuses.at(-1)).toContain('Translation is complete');
     expect(harness.state.activeTranslationTask).toBeUndefined();
+  });
+
+  it('is complete on a page with no text in the source language (D250)', async () => {
+    const harness = setup({ translate: async () => complete(0) });
+    harness.state.resolvedSourceLanguage = 'ja';
+    harness.state.availability = 'available';
+    await harness.driver.startTranslation(true, 1);
+    expect(harness.state.translationComplete).toBe(true);
+    expect(harness.statuses.at(-1))
+      .toContain('no text in the source language on this page');
+  });
+
+  it.each([
+    [['Hello there'], 'no text in the source language in this PDF'],
+    [[], 'no text in this PDF'],
+  ])('tells a PDF with text in another language from one with none (D250)', async (texts, status) => {
+    const harness = setup({ translate: async () => complete(0), pdf: true });
+    harness.state.snapshot = {
+      ...harness.state.snapshot!,
+      records: texts.map((source) => ({ source })) as never,
+    };
+    harness.state.resolvedSourceLanguage = 'ja';
+    harness.state.availability = 'available';
+    await harness.driver.startTranslation(false, 1);
+    expect(harness.statuses.at(-1)).toContain(status);
   });
 
   it('runs a fresh task for a newer snapshot instead of joining a stale one (T1)', async () => {

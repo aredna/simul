@@ -1901,6 +1901,7 @@ describe('image source capture safety', () => {
         return decodes.get(this.#src)!.promise;
       }
     }
+    let observer!: SourceImageObserver;
     const session = new ImageSourceSession({
       port,
       document: document as unknown as Document,
@@ -1916,7 +1917,7 @@ describe('image source capture safety', () => {
       } as unknown as Window,
       resolveNode: (nodeId) => nodeId === 7 ? image : null,
       getNodeId: (candidate) => candidate === image ? 7 : undefined,
-      createObserver: (environment) => new SourceImageObserver({
+      createObserver: (environment) => observer = new SourceImageObserver({
         ...environment,
         createIntersectionObserver: (callback) =>
           new ImmediateIntersectionObserver(callback),
@@ -2007,9 +2008,32 @@ describe('image source capture safety', () => {
     expect(answers('broken')).toMatchObject([{ status: 'ready' }]);
     expect(lastUpsertDescriptor(port.messages)).toEqual(broken);
 
+    // An image that moves while its file is on its way waits for it still
+    // (D250): a hover that gives a card another picture and enlarges it.
+    swap('url("https://cdn.example.test/hover.png")');
+    Object.defineProperty(image, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        x: 10, y: 10, left: 10, top: 10, right: 230, bottom: 130, width: 220, height: 120,
+      }),
+    });
+    const askedHover = lastUpsertDescriptor(port.messages)!;
+    observer.refreshImage(image as unknown as HTMLImageElement);
+    const hover = lastUpsertDescriptor(port.messages)!;
+    expect(hover.captureRevision).toBeGreaterThan(askedHover.captureRevision!);
+    expect(hover.cssPicture).toBe(askedHover.cssPicture);
+    measure('hover', hover);
+    paint();
+    expect(answers('hover')).toEqual([]);
+    const askedPaint = frames.requested();
+    decodes.get('https://cdn.example.test/hover.png')!.resolve();
+    await vi.waitFor(() => expect(frames.requested()).toBeGreaterThan(askedPaint));
+    paint();
+    expect(answers('hover')).toMatchObject([{ status: 'ready' }]);
+
     // A gradient names no file.
     swap('linear-gradient(red, blue)');
-    expect(loads).toHaveLength(3);
+    expect(loads).toHaveLength(4);
     session.dispose();
   });
 

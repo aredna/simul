@@ -588,6 +588,38 @@ describe('PdfController text', () => {
     expect(document.cleanup).toHaveBeenCalledTimes(1);
   });
 
+  it('does not end the reading of the next PDF when the last one finishes its clean-up (D250)', async () => {
+    let cleaned!: () => void;
+    const first = fakeDocument(PDF_TEXT_CLEANUP_PAGES);
+    first.cleanup.mockImplementation(() => new Promise((resolve) => {
+      cleaned = () => resolve(undefined);
+    }));
+    const second = fakeDocument(2);
+    const answers: (() => void)[] = [];
+    second.getTextContent.mockImplementation((page: number) => new Promise((resolve) => {
+      answers.push(() => resolve(pageText(page)));
+    }));
+    const opened = [first, second];
+    const harness = setup({ withText: true, openDocument: async () => opened.shift()! });
+    const signal = new AbortController().signal;
+    await harness.controller.show(URL_UNDER_TEST, signal, SOURCE_DOCUMENT);
+    const firstReading = harness.controller.readText(signal).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(first.cleanup).toHaveBeenCalled());
+
+    await harness.controller.show(URL_UNDER_TEST, signal, SOURCE_DOCUMENT);
+    const secondReading = harness.controller.readText(signal);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    cleaned();
+    await expect(firstReading).resolves.toMatchObject({ name: 'AbortError' });
+
+    answers[0]!();
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!();
+    await expect(secondReading).resolves.toEqual({ hasText: true });
+    expect(harness.surface.snapshot()!.records.map((record) => record.source))
+      .toEqual(['Page 1', 'Page 2']);
+  });
+
   it('reads on from the page the reader moved to, and asks for a new order', async () => {
     const answers = new Map<number, () => void>();
     const document = fakeDocument(6);

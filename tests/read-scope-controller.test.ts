@@ -402,6 +402,63 @@ describe('ReadScopeController reset and safety', () => {
     await harness.controller.handleSafetyMessage({ kind: 'other' }, () => undefined);
     expect(replies).toHaveLength(1);
   });
+
+  it('reads at the default scope again after a reset, and rebuilds the mirror for it (D250)', async () => {
+    const harness = setup({ stored: setupComplete('full-visible') });
+    const target = replicaReadScopeForProfile('page-only');
+    await harness.controller.handleSafetyMessage({
+      kind: 'simul:preference-safety-v1:prepare',
+      version: 1,
+      requestId: 'reset-1',
+      operation: 'reset',
+      targetReadScope: target,
+      targetFingerprint: replicaReadScopeFingerprint(target),
+    }, () => undefined);
+    expect(sameReplicaReadScope(harness.controller.currentReplicaReadScope(), target)).toBe(true);
+
+    // The reset's settings come with the storage event, before the release.
+    const previous = harness.state.preferences;
+    harness.state.preferences = {
+      ...setupComplete('full-visible'),
+      resetRevision: previous.resetRevision + 1,
+    };
+    harness.controller.handleCommittedPreferences(previous);
+    expect(sameReplicaReadScope(harness.controller.currentReplicaReadScope(), target)).toBe(true);
+    expect(harness.events).not.toContain('restart');
+
+    await harness.controller.handleSafetyMessage({
+      kind: 'simul:preference-safety-v1:release',
+      version: 1,
+      requestId: 'reset-1',
+      committed: true,
+    }, () => undefined);
+    expect(harness.state.remoteReadScopeNarrowingGates.scopes()).toHaveLength(0);
+    expect(sameReplicaReadScope(
+      harness.controller.currentReplicaReadScope(),
+      replicaReadScopeForProfile('full-visible'),
+    )).toBe(true);
+    expect(harness.events).toContain('restart');
+  });
+
+  it('keeps Page only after a reset that was not committed', async () => {
+    const harness = setup({ stored: setupComplete('full-visible') });
+    const target = replicaReadScopeForProfile('page-only');
+    await harness.controller.handleSafetyMessage({
+      kind: 'simul:preference-safety-v1:prepare',
+      version: 1,
+      requestId: 'reset-1',
+      operation: 'reset',
+      targetReadScope: target,
+      targetFingerprint: replicaReadScopeFingerprint(target),
+    }, () => undefined);
+    await harness.controller.handleSafetyMessage({
+      kind: 'simul:preference-safety-v1:release',
+      version: 1,
+      requestId: 'reset-1',
+      committed: false,
+    }, () => undefined);
+    expect(sameReplicaReadScope(harness.controller.currentReplicaReadScope(), target)).toBe(true);
+  });
 });
 
 const PUBLIC_MARKUP = `<html><body>

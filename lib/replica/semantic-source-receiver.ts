@@ -921,6 +921,7 @@ export class SemanticSourceReceiver {
       }));
     }
     this.#proofCandidates = proofResolution.candidates;
+    this.#forgetGoneHistory();
     if (droppedRecords > 0 || proofResolution.dropped > 0) {
       try {
         this.environment.reportDroppedItems?.(
@@ -933,6 +934,25 @@ export class SemanticSourceReceiver {
     }
     this.#proofPresentationHealthy = true;
     return Object.freeze(changes);
+  }
+
+  /**
+   * What left the page's state leaves the history too, as on the page's side:
+   * one that comes back comes with a revision of its own (D250).
+   */
+  #forgetGoneHistory(): void {
+    if (this.#identityHistory.size > this.#entries.size) {
+      const held = new Set<number>();
+      for (const { sourceRecord } of this.#entries.values()) held.add(sourceRecord.recordId);
+      for (const recordId of this.#identityHistory.keys()) {
+        if (!held.has(recordId)) this.#identityHistory.delete(recordId);
+      }
+    }
+    if (this.#proofHistory.size > this.#proofs.size) {
+      for (const proofId of this.#proofHistory.keys()) {
+        if (!this.#proofs.has(proofId)) this.#proofHistory.delete(proofId);
+      }
+    }
   }
 
   /** Restore canonical admitted source before a new translation epoch. */
@@ -1156,6 +1176,8 @@ export class SemanticSourceReceiver {
       }));
     }
     this.#entries.clear();
+    this.#identityHistory.clear();
+    this.#proofHistory.clear();
     this.#lastBatch = undefined;
     this.#missingNodeIds.clear();
     return Object.freeze(changes);

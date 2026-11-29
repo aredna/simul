@@ -213,7 +213,12 @@ export class ImageAnalysisPanel {
       view.imageCaptureAccess === 'missing' &&
       view.usablePixelProviderCount > 0;
     if (pixelAccessMissing) {
-      setUiText(privacyNote, UI_STRINGS.imageAccessibilityHint);
+      setUiText(
+        privacyNote,
+        view.disabledImageReadingMethodIds.includes(ACCESSIBILITY_TEXT_METHOD_ID)
+          ? UI_STRINGS.imageAccessMissingHint
+          : UI_STRINGS.imageAccessibilityHint,
+      );
     } else if (view.imageCaptureAccess === 'checking') {
       setUiText(privacyNote, UI_STRINGS.imageCheckingAccess);
     } else {

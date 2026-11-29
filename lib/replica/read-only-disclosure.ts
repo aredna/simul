@@ -9,6 +9,7 @@ import {
   sourceNodeType,
   sourceProperty,
 } from './source-node-accessors';
+import { restoreStyleWithoutStaleLock } from './translated-geometry';
 
 export type ReplicaDisclosurePresentation = 'inline' | 'list' | 'popup';
 
@@ -768,10 +769,10 @@ class ReplicaDisclosureController implements ReadOnlyReplicaDisclosure {
     sourceCall(this.anchor, 'removeAttribute', 'data-simul-replica-disclosure-open');
     if (this.presentation === 'inline') {
       for (const [element, style] of this.#inlineRevealed) {
-        restoreAttribute(element, 'style', style);
+        restoreStyleWithoutStaleLock(element, style);
       }
       this.#inlineRevealed = [];
-      restoreAttribute(this.panel, 'style', this.originalPanelStyle);
+      restoreStyleWithoutStaleLock(this.panel, this.originalPanelStyle);
       setImportant(this.panel, 'pointer-events', 'none');
       return;
     }
@@ -864,10 +865,10 @@ class ReplicaDisclosureController implements ReadOnlyReplicaDisclosure {
       );
     }
     for (const [trigger, style] of this.triggers) {
-      restoreAttribute(trigger, 'style', style);
+      restoreStyleWithoutStaleLock(trigger, style);
     }
     restoreAttributes(this.panel, this.originalPanelAttributes);
-    restoreAttribute(this.panel, 'style', this.originalPanelStyle);
+    restoreStyleWithoutStaleLock(this.panel, this.originalPanelStyle);
     unregisterController(this);
   }
 

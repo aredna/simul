@@ -1,3 +1,4 @@
+import { acknowledgePortDisconnect } from '../port-disconnect';
 import {
   PDF_VIEWER_HELLO_TYPE,
   PDF_VIEWER_ORIGIN,
@@ -259,7 +260,10 @@ export function installPdfViewerBridge(environment: PdfViewerBridgeEnvironment =
       }
     };
     sourceWindow.addEventListener('message', onMessage);
-    port.onDisconnect.addListener(close);
+    port.onDisconnect.addListener(() => {
+      acknowledgePortDisconnect();
+      close();
+    });
     hello();
   });
 }

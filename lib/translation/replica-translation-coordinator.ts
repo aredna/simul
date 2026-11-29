@@ -502,7 +502,11 @@ export class ReplicaTranslationCoordinator {
         this.#drop(change.nodeId);
         continue;
       }
-      if (!isTranslatableRecord(change.record, this.#pair)) continue;
+      if (!isTranslatableRecord(change.record, this.#pair)) {
+        // What it was may still be waiting: it needs no translation now.
+        this.#drop(change.record.nodeId);
+        continue;
+      }
       queued = this.#enqueue({
         record: change.record,
         replayLease: commit.replayLease,
@@ -628,7 +632,9 @@ export class ReplicaTranslationCoordinator {
     if (current && samePendingJob(current, job)) return true;
     if (current) {
       this.#pendingCharacters -= current.record.source.length;
-      this.#pendingSkipped += 1;
+      // The newer text of the same node is translated in its place, so
+      // nothing is left out (D250).
+      if (!sameJobContext(current, job)) this.#pendingSkipped += 1;
     }
     this.#pending.delete(job.record.nodeId);
     if (
@@ -675,10 +681,15 @@ export class ReplicaTranslationCoordinator {
     let stale = 0;
     let skipped = this.#takePendingSkipped();
     let overflow = this.#takePendingOverflow();
+    let interrupted = false;
+    let ended = false;
     const task = (async (): Promise<ReplicaTranslationRunResult> => {
       let yieldAt = performance.now() + DRAIN_YIELD_INTERVAL_MS;
       while (this.#pending.size > 0) {
-        if (!sameResultContext(context, this.#resultContext())) break;
+        if (!sameResultContext(context, this.#resultContext())) {
+          interrupted = true;
+          break;
+        }
         const next = this.#pending.entries().next().value as
           | [number, PendingJob]
           | undefined;
@@ -690,7 +701,9 @@ export class ReplicaTranslationCoordinator {
           job.signal.throwIfAborted();
         }
         if (!this.#isCurrentJob(job)) {
-          stale += 1;
+          // A text the page changed or took away meanwhile is not left out:
+          // its newer text has a job of its own (D250).
+          if (!this.#isCurrentJobContext(job)) stale += 1;
           continue;
         }
         try {
@@ -730,7 +743,7 @@ export class ReplicaTranslationCoordinator {
             ? await translateLineByLine(boundary.core, translatePassage)
             : await translatePassage(boundary.core);
           if (!this.#isCurrentJob(job)) {
-            stale += 1;
+            if (!this.#isCurrentJobContext(job)) stale += 1;
             continue;
           }
           const projectionBase = {
@@ -778,10 +791,11 @@ export class ReplicaTranslationCoordinator {
       }
       skipped += this.#takePendingSkipped();
       overflow += this.#takePendingOverflow();
-      const total = Math.max(
-        requestedTotal,
-        completed + failed + stale + skipped + overflow,
-      );
+      // Texts that went meanwhile are no part of what was asked, unless the
+      // drain stopped before it reached them.
+      const handled = completed + failed + stale + skipped + overflow;
+      const total = interrupted ? Math.max(requestedTotal, handled) : handled;
+      ended = true;
       reportProgress(
         onProgress,
         { completed, failed, stale, skipped, overflow },
@@ -799,6 +813,9 @@ export class ReplicaTranslationCoordinator {
       };
     })().finally(() => {
       if (this.#drainTask === task) this.#drainTask = undefined;
+      // A cancelled run takes its own texts out. Live texts that came during
+      // it are still to be translated.
+      if (!ended && this.#pending.size > 0) this.#startBackgroundDrain();
     });
     this.#drainTask = task;
     return task;
@@ -897,7 +914,8 @@ export class ReplicaTranslationCoordinator {
     };
   }
 
-  #isCurrentJob(job: PendingJob): boolean {
+  /** Whether a job is for the copy and the pair that are shown. */
+  #isCurrentJobContext(job: PendingJob): boolean {
     if (
       this.#disposed ||
       job.translationEpoch !== this.#translationEpoch ||
@@ -905,12 +923,16 @@ export class ReplicaTranslationCoordinator {
       this.#pairKey !== job.pairKey
     ) return false;
     const snapshot = this.#currentRecords;
-    if (
-      !snapshot ||
-      snapshot.replayLease !== job.replayLease ||
-      !sameSourceDocument(snapshot.document, job.record.document)
-    ) return false;
-    const current = snapshot.records.get(job.record.nodeId);
+    return Boolean(
+      snapshot &&
+        snapshot.replayLease === job.replayLease &&
+        sameSourceDocument(snapshot.document, job.record.document),
+    );
+  }
+
+  #isCurrentJob(job: PendingJob): boolean {
+    if (!this.#isCurrentJobContext(job)) return false;
+    const current = this.#currentRecords?.records.get(job.record.nodeId);
     return Boolean(
       current &&
         current.nodeType === job.record.nodeType &&
@@ -958,6 +980,13 @@ export class ReplicaTranslationCoordinator {
       else current.records.set(change.record.nodeId, change.record);
     }
   }
+}
+
+function sameJobContext(left: PendingJob, right: PendingJob): boolean {
+  return left.replayLease === right.replayLease &&
+    left.translationEpoch === right.translationEpoch &&
+    left.pairKey === right.pairKey &&
+    sameSourceDocument(left.record.document, right.record.document);
 }
 
 function indexReplicaRecords(

@@ -2303,7 +2303,7 @@ describe('ImageTranslationController', () => {
     controller.dispose();
   });
 
-  it('falls back to held semantic evidence after one transient capture retry', async () => {
+  it('shows held semantic evidence after one transient capture retry', async () => {
     const { document } = parseHTML('<html><body><img></body></html>');
     const image = document.querySelector('img') as unknown as HTMLImageElement;
     const acquire = vi.fn(async () => ({
@@ -2371,8 +2371,10 @@ describe('ImageTranslationController', () => {
     controller.activateReplica(request, 3, 1);
 
     await vi.waitFor(() => expect(diagnostics).toContain(
-      'accessibility-text-complete',
+      'accessibility-text-provisional',
     ));
+    // The image is still to be read: its alt text is not its result (D250).
+    expect(diagnostics).not.toContain('accessibility-text-complete');
     expect(acquire).toHaveBeenCalledTimes(2);
     expect(recognize).not.toHaveBeenCalled();
     expect(diagnostics).toContainEqual(expect.objectContaining({
@@ -7200,7 +7202,10 @@ describe('ImageTranslationController', () => {
 
     expect(acquire).toHaveBeenCalledOnce();
     expect(recognize).toHaveBeenCalledOnce();
-    expect(translate).toHaveBeenCalledWith(semanticText, expect.anything());
+    // Alt text does not stand in for the words already read (D250).
+    expect(translate).not.toHaveBeenCalledWith(semanticText, expect.anything());
+    expect(document.querySelector('[data-simul-image-overlay="12"]'))
+      .toBe(ocrOverlayBefore);
     controller.dispose();
   });
 

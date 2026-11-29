@@ -751,17 +751,27 @@ function applyTypedProof(
     const originalHasPopup = sourceCall(trigger, 'getAttribute', 'aria-haspopup');
     const originalPanelId = sourceCall(panel, 'getAttribute', 'id');
     const originalPanelHidden = sourceCall(panel, 'getAttribute', 'aria-hidden');
+    sourceCall(trigger, 'setAttribute', TAB_STATE_MARKER, 'v1');
+    sourceCall(panel, 'setAttribute', TAB_STATE_MARKER, 'v1');
     if (resolved.panelId === undefined) sourceCall(panel, 'setAttribute', 'id', controlId);
     sourceCall(panel, 'setAttribute', 'aria-hidden', proof.selected ? 'false' : 'true');
     sourceCall(trigger, 'setAttribute', 'aria-controls', controlId);
     sourceCall(trigger, 'setAttribute', 'aria-selected', proof.selected ? 'true' : 'false');
     sourceCall(trigger, 'removeAttribute', 'aria-haspopup');
+    // A patch writes an element's attributes anew, which takes the marker off
+    // it: what it wrote since stands (D250).
     return () => {
-      restoreAttribute(trigger, 'aria-controls', originalControls);
-      restoreAttribute(trigger, 'aria-selected', originalSelected);
-      restoreAttribute(trigger, 'aria-haspopup', originalHasPopup);
-      restoreAttribute(panel, 'id', originalPanelId);
-      restoreAttribute(panel, 'aria-hidden', originalPanelHidden);
+      if (sourceCall(trigger, 'getAttribute', TAB_STATE_MARKER) === 'v1') {
+        restoreAttribute(trigger, 'aria-controls', originalControls);
+        restoreAttribute(trigger, 'aria-selected', originalSelected);
+        restoreAttribute(trigger, 'aria-haspopup', originalHasPopup);
+        sourceCall(trigger, 'removeAttribute', TAB_STATE_MARKER);
+      }
+      if (sourceCall(panel, 'getAttribute', TAB_STATE_MARKER) === 'v1') {
+        restoreAttribute(panel, 'id', originalPanelId);
+        restoreAttribute(panel, 'aria-hidden', originalPanelHidden);
+        sourceCall(panel, 'removeAttribute', TAB_STATE_MARKER);
+      }
     };
   }
   const { trigger, panel, proof } = resolved;
@@ -936,6 +946,7 @@ function toggleReplicaPopover(element: HTMLElement, show: boolean): void {
 
 /** Marks a replica id assigned by an aria-relationship proof so teardown can
  * remove exactly the ids it added and leave source-authored ids untouched. */
+const TAB_STATE_MARKER = 'data-simul-source-tab-state';
 const ARIA_RELATIONSHIP_REF_MARKER = 'data-simul-aria-relationship-ref';
 let ariaRelationshipReferenceCounter = 0;
 

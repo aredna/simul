@@ -10257,6 +10257,21 @@ describe('a large page shown first as a preview (D163)', () => {
     expect(stream.requested).toEqual([0]);
   });
 
+  it('takes the page\'s answer when the full copy fails while it is put up (D250)', async () => {
+    const stream = new FakeHtmlStream(previewCheckpoint());
+    const host = new FakePresentationHost();
+    const engine = makeEngine(stream, host);
+    await engine.run(request);
+
+    stream.observer!.onCheckpoint(fullCheckpoint(1));
+    stream.observer!.onFailure('stream_overflow');
+    expect(stream.requested).toEqual([0]);
+    stream.observer!.onCheckpoint(fullCheckpoint(2, 'Respuesta'));
+
+    await vi.waitFor(() => expect(body(host).textContent).toBe('HolaRespuesta'));
+    expect(stream.acknowledged).toEqual([0, 2]);
+  });
+
   it('takes the page\'s later answer too when the copy in flight answered a request first', async () => {
     const stream = new FakeHtmlStream(previewCheckpoint());
     const host = new FakePresentationHost();

@@ -491,6 +491,10 @@ interface PendingOcrImageEvidence {
 
 interface RetainedPixelFacts {
   readonly pixelHash: string;
+  /** Read from the image's file, not from the screen. */
+  readonly fromFile?: true;
+  /** Read from a screenshot a public control lay over (D172). */
+  readonly covered?: true;
   readonly preprocessingVersion: AcquiredImagePixels['preprocessingVersion'];
   readonly bitmapWidth: number;
   readonly bitmapHeight: number;
@@ -799,6 +803,7 @@ export class ImageTranslationController {
   #activeAbortController: AbortController | undefined;
   #quietTimer: ReturnType<typeof setTimeout> | undefined;
   #processing = false;
+  #processRun = 0;
   /** Whether this run has told the panel it is busy (D167). */
   #workAnnounced = false;
   #disposed = false;
@@ -1455,6 +1460,8 @@ export class ImageTranslationController {
     this.#projector.clear();
     this.#resetAutoLanguageProbe();
     this.#setMutationQuiet(false, false);
+    this.#processRun += 1;
+    this.#activeJobValue = undefined;
     this.#setProcessing(false);
     if (!retainRequest) {
       this.#document = this.#request
@@ -1634,6 +1641,9 @@ export class ImageTranslationController {
             change.descriptor.nodeId,
           );
           if (captureChanged) {
+            const shownLabel = this.#retainedProjections.get(
+              change.descriptor.nodeId,
+            );
             // The image's crop moved, or something else about its capture.
             // What is kept for the whole image is still its text: it stays
             // over the image, in the same overlay. When it is the result the
@@ -1665,10 +1675,12 @@ export class ImageTranslationController {
               !kept?.projection ||
               !this.#showKeptProjection(kept.projection)
             ) {
-              this.#projector.remove(
-                change.descriptor.document,
-                change.descriptor.nodeId,
-              );
+              if (lastFinal || !this.#carryShownLabel(shownLabel, change.descriptor)) {
+                this.#projector.remove(
+                  change.descriptor.document,
+                  change.descriptor.nodeId,
+                );
+              }
               // It could not be put back over the image (its anchor in the
               // mirror is gone, say): the image is read as before.
               if (answered) scheduler.requeueCurrent(change.descriptor);
@@ -1782,6 +1794,10 @@ export class ImageTranslationController {
     if (!scheduler || !pixels || !request || this.#processing) return;
     const processingVersion = this.#processingVersion;
     const sourceVersion = this.#sourceVersion;
+    // A run that a stopped source left behind ends later (a screenshot cannot
+    // be called off): it does not end the run that took its place (D250).
+    const run = this.#processRun + 1;
+    this.#processRun = run;
     this.#setProcessing(true);
     try {
       for (;;) {
@@ -1830,7 +1846,7 @@ export class ImageTranslationController {
           if (this.#activeAbortController === abortController) {
             this.#activeAbortController = undefined;
           }
-          this.#activeJobValue = undefined;
+          if (this.#activeJobValue === job) this.#activeJobValue = undefined;
           if (this.#silentJob === job) this.#silentJob = undefined;
           // A newer processing version (a purge, a pause, a source-policy
           // change) abandoned this job; release its capacity slot so the next
@@ -1843,7 +1859,7 @@ export class ImageTranslationController {
         }
       }
     } finally {
-      this.#setProcessing(false);
+      if (this.#processRun === run) this.#setProcessing(false);
       // Configuration changes may advance processingVersion while reusing the
       // same scheduler. Any replacement queued before the active abort must be
       // allowed to start once this run releases the capacity-one processor.
@@ -1972,6 +1988,36 @@ export class ImageTranslationController {
         signal,
       );
     };
+    /**
+     * The held label goes over the image while the image is still to be
+     * read: what ended this look passes (D250). True when the label decided
+     * the page's language, which starts the image's work anew.
+     */
+    const showHeldSemantic = async (): Promise<boolean> => {
+      const candidate = heldSemantic;
+      if (!candidate) return false;
+      heldSemantic = undefined;
+      if (!eagerSemanticProjected && !this.#showsImageWords(job.descriptor)) {
+        this.#reportEvidenceSelection('semantic', 'semantic-fallback');
+        await this.#commitAccessibilityCandidate(
+          candidate,
+          job,
+          scheduler,
+          processingVersion,
+          jobOrdinal,
+          replayLease,
+          pairEpoch,
+          pairKey,
+          signal,
+          true,
+        );
+      }
+      return this.#observeSemanticImageLanguage(
+        candidate.evidence.text,
+        candidate.sourceLanguage,
+        job.descriptor,
+      );
+    };
     const commitHeldOcr = async (): Promise<boolean> => {
       const candidate = heldOcr;
       if (!candidate) return false;
@@ -2069,6 +2115,7 @@ export class ImageTranslationController {
         if (
           eagerSemanticCandidate &&
           !eagerSemanticProjectionAttempted &&
+          !this.#showsImageWords(job.descriptor) &&
           progressiveSemanticEvidence(eagerSemanticCandidate.rankable)
         ) {
           eagerSemanticProjectionAttempted = true;
@@ -2242,6 +2289,7 @@ export class ImageTranslationController {
           heldSemantic = candidate;
           if (
             !eagerSemanticProjectionAttempted &&
+            !this.#showsImageWords(job.descriptor) &&
             progressiveSemanticEvidence(candidate.rankable)
           ) {
             eagerSemanticProjectionAttempted = true;
@@ -2751,14 +2799,15 @@ export class ImageTranslationController {
           MAX_TRANSIENT_CAPTURE_RETRIES,
         );
       }
-      if (await commitHeldSemantic()) return;
+      const unreadable = captureDeferral.reason === 'permission' ||
+        captureDeferral.reason === 'oversized';
       // An inactive source tab is a deferral, not a completion: resume()
-      // re-queues the image once the tab is active again.
-      if (
-        retryExhausted ||
-        captureDeferral.reason === 'permission' ||
-        captureDeferral.reason === 'oversized'
-      ) scheduler.settle(job);
+      // re-queues the image once the tab is active again. Its alt text shows
+      // meanwhile, and is final only for an image that cannot be read.
+      if (unreadable && !this.#showsImageWords(job.descriptor)) {
+        if (await commitHeldSemantic()) return;
+      } else if (await showHeldSemantic()) return;
+      if (retryExhausted || unreadable) scheduler.settle(job);
       else scheduler.defer(job);
       return;
     }
@@ -2805,9 +2854,14 @@ export class ImageTranslationController {
           emptyDecision.attempt,
         );
       } else if (emptyDecision.status === 'changed') {
+        // No text was found in any of its pictures: its alt text is shown
+        // (D248), over words that an earlier one held as well.
+        if (!heldSemantic || this.#showsImageWords(job.descriptor)) {
+          this.#clearProjection(job.descriptor);
+        }
+        if (await showHeldSemantic()) return;
         scheduler.defer(job);
         this.#emptyRetries.delete(job.descriptor.nodeId);
-        this.#clearProjection(job.descriptor);
         this.#reportJobProgress(
           jobOrdinal,
           'no-text-changed',
@@ -2834,7 +2888,7 @@ export class ImageTranslationController {
       // Host and worker outages are transient. Project any held label, then
       // defer the image so resume() or a later observation re-queues it
       // instead of marking it done for the session.
-      if (await commitHeldSemantic()) return;
+      if (await showHeldSemantic()) return;
       scheduler.defer(job);
       return;
     }
@@ -3818,6 +3872,24 @@ export class ImageTranslationController {
       projection.contentRevision === descriptor.contentRevision &&
       projection.observationRevision === descriptor.observationRevision &&
       this.#isProjectionCurrent(projection),
+    );
+  }
+
+  /**
+   * Whether words read in the image are over it, for the content it shows
+   * now: what a new picture or pair makes wrong was taken down when it came.
+   * Alt text does not stand in for them while the image is looked at again
+   * (D250).
+   */
+  #showsImageWords(descriptor: SourceImageDescriptor): boolean {
+    const shown = this.#retainedProjections.get(descriptor.nodeId);
+    return Boolean(
+      shown &&
+      shown.evidenceKind === 'ocr' &&
+      shown.pairEpoch === this.#pairEpoch &&
+      shown.pairKey === this.#pairKey &&
+      shown.contentRevision === descriptor.contentRevision &&
+      sameSourceDocument(shown.document, descriptor.document),
     );
   }
 
@@ -4940,6 +5012,28 @@ export class ImageTranslationController {
     return false;
   }
 
+  /**
+   * The alt text shown while its image is still to be read stays over it as
+   * the image moves; the image's job reads the label again and takes it down
+   * if there is none (D250).
+   */
+  #carryShownLabel(
+    shown: ImageOverlayProjection | undefined,
+    descriptor: SourceImageDescriptor,
+  ): boolean {
+    if (
+      shown?.evidenceKind !== 'semantic' ||
+      shown.pairEpoch !== this.#pairEpoch ||
+      shown.pairKey !== this.#pairKey ||
+      shown.contentRevision !== descriptor.contentRevision ||
+      !sameSourceDocument(shown.document, descriptor.document)
+    ) return false;
+    return this.#showKeptProjection(Object.freeze({
+      ...shown,
+      observationRevision: descriptor.observationRevision,
+    }));
+  }
+
   #showKeptProjection(projection: ImageOverlayProjection): boolean {
     this.#projectedHashes.set(projection.nodeId, projection.pixelHash);
     this.#projectedOrdinals.set(projection.nodeId, projection.jobOrdinal);
@@ -5465,6 +5559,7 @@ export class ImageTranslationController {
     if (!this.#isJobCurrent(job, processingVersion, pairEpoch, pairKey)) {
       throw new DOMException('Cached final image analysis became stale.', 'AbortError');
     }
+    const { covered, ...pixelFacts } = retainedPixelFacts(pixels);
     const projection: ImageOverlayProjection = Object.freeze({
       jobOrdinal,
       document: job.descriptor.document,
@@ -5474,7 +5569,7 @@ export class ImageTranslationController {
       replayLease,
       pairEpoch,
       pairKey,
-      ...retainedPixelFacts(pixels),
+      ...pixelFacts,
       methodId: retained.methodId,
       evidenceKind: retained.evidenceKind,
       regions: retained.regions,
@@ -5494,6 +5589,7 @@ export class ImageTranslationController {
       job.descriptor,
       projection,
       finalConfigurationKey,
+      covered === true,
     );
     scheduler.settle(job);
     this.environment.onDiagnostic?.('projected');
@@ -5827,7 +5923,7 @@ export class ImageTranslationController {
       throw new DOMException('Retained image evidence became stale.', 'AbortError');
     }
     if (regions.length === 0) return false;
-    const pixels = candidate.pixels;
+    const { covered, ...pixels } = candidate.pixels;
     const projection: ImageOverlayProjection = {
       jobOrdinal,
       document: job.descriptor.document,
@@ -5857,6 +5953,7 @@ export class ImageTranslationController {
       job.descriptor,
       projection,
       finalConfigurationKey,
+      covered === true,
     );
     this.#rememberOriginFinalAnalysis({
       pixels: candidate.pixels,
@@ -7156,6 +7253,8 @@ function flattenedReadingMethods(
 function retainedPixelFacts(pixels: AcquiredImagePixels): RetainedPixelFacts {
   return Object.freeze({
     pixelHash: pixels.pixelHash,
+    ...(pixels.pixelSource !== undefined ? { fromFile: true as const } : {}),
+    ...(pixels.covered === true ? { covered: true as const } : {}),
     preprocessingVersion: pixels.preprocessingVersion,
     bitmapWidth: pixels.bitmapWidth,
     bitmapHeight: pixels.bitmapHeight,

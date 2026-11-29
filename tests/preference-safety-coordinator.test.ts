@@ -423,6 +423,37 @@ describe('PreferenceSafetyCoordinator', () => {
     await coordinator.release(ticket, false);
   });
 
+  it('lets go of the ceilings of failed resets once a reset is committed (D250)', async () => {
+    vi.useFakeTimers();
+    const journal = new MemorySafetyJournal();
+    const ids = ['failed-narrow', 'failed-reset', 'done-reset'];
+    const coordinator = new PreferenceSafetyCoordinator(25, () => ids.shift()!, journal);
+    const stuck = new FakeSafetyPort(false);
+    coordinator.connect(stuck);
+    await coordinator.whenHydrated();
+    const pageOnly = replicaReadScopeForProfile('page-only');
+    for (const operation of ['read-narrow', 'reset'] as const) {
+      const failed = coordinator.prepare(operation, pageOnly).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(30);
+      await expect(failed).resolves.toMatchObject({ message: 'preference-safety-timeout' });
+    }
+    expect(readPreferenceSafetyJournalSnapshot(journal.value)).toHaveLength(2);
+
+    const retry = coordinator.prepare('reset', pageOnly);
+    await vi.advanceTimersByTimeAsync(0);
+    stuck.acknowledge('done-reset');
+    await coordinator.release(await retry, true);
+
+    // What a failed narrowing asked for, a reset does not do.
+    expect(readPreferenceSafetyJournalSnapshot(journal.value)).toEqual([
+      expect.objectContaining({ requestId: 'failed-narrow' }),
+    ]);
+    expect(stuck.posted.slice(-2)).toEqual([
+      expect.objectContaining({ requestId: 'done-reset', committed: true }),
+      expect.objectContaining({ requestId: 'failed-reset', committed: true }),
+    ]);
+  });
+
   it('rejects forged or content-bearing prepare payloads', () => {
     const valid = {
       kind: 'simul:preference-safety-v1:prepare',
@@ -464,6 +495,10 @@ class FakeSafetyPort implements PreferenceSafetyPort {
         requestId: prepare.requestId,
       });
     }
+  }
+
+  acknowledge(requestId: string): void {
+    this.#message.emit({ kind: 'simul:preference-safety-v1:ack', version: 1, requestId });
   }
 
   prepares(): unknown[] {

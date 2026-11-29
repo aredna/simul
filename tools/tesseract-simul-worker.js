@@ -12,4 +12,10 @@ self.trustedTypes?.createPolicy('default', {
     return input;
   },
 });
+/* The engine writes its notes on what it skips in a picture ("Image too small
+ * to scale!!" for a piece of a line under 3 px wide, "Line cannot be
+ * recognized!!") with console.error, and Chrome lists each as an error of the
+ * extension. A read that fails is the job's result, so these are debug
+ * messages here (D250). The engine takes console.error when it loads. */
+if (self.console) self.console.error = self.console.debug.bind(self.console);
 importScripts('worker.min.js');

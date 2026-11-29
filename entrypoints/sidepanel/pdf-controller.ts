@@ -398,6 +398,10 @@ export class PdfController {
       // drawn stops the sweep, and the next one frees what is left.
       if (counts.pages % PDF_TEXT_CLEANUP_PAGES === 0) {
         await document.cleanup().catch(() => undefined);
+        // Another PDF may be read by now: its reading is not ended here.
+        if (this.#reading !== token || this.#document !== document || signal.aborted) {
+          throw abortError();
+        }
       }
     }
     this.#reading = undefined;

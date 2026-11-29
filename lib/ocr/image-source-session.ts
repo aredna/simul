@@ -45,6 +45,7 @@ import {
 import type { ReplicaSourceDocumentIdentity } from '../replica/source-identity';
 import type { SourceDocumentSecretScan } from '../replica/semantic-source-session';
 import { readVisualViewportSnapshot } from '../primary-scroll';
+import { acknowledgePortDisconnect } from '../port-disconnect';
 // The page's nodes are read past a form's field names (D181, D200).
 import {
   sourceCall,
@@ -740,7 +741,10 @@ export class ImageSourceSession {
     }
   }
 
-  readonly #onDisconnect = (): void => this.dispose(false);
+  readonly #onDisconnect = (): void => {
+    acknowledgePortDisconnect();
+    this.dispose(false);
+  };
 
   /**
    * The end of a pinch zoom changes nothing the image observer watches, so
@@ -915,11 +919,21 @@ export class ImageSourceSession {
       before.captureRevision !== change.descriptor.captureRevision
     ) {
       // Another picture, or the same one elsewhere: not on screen yet.
-      this.#awaitPaint(change.descriptor.nodeId);
       const picture = change.descriptor.cssPicture;
-      if (picture !== undefined && before?.cssPicture !== picture) {
-        this.#awaitDecode(change.descriptor.nodeId, picture);
+      const decoding = this.#decoding.get(change.descriptor.nodeId);
+      if (
+        picture === undefined ||
+        before?.cssPicture !== picture ||
+        decoding?.picture !== picture ||
+        decoding.timedOut
+      ) {
+        this.#awaitPaint(change.descriptor.nodeId);
+        if (picture !== undefined && before?.cssPicture !== picture) {
+          this.#awaitDecode(change.descriptor.nodeId, picture);
+        }
       }
+      // Otherwise its file is still on its way: the decode's wait goes on,
+      // and the frame that paints the picture is waited for after it (D250).
     }
     this.#post({ kind: 'simul:image-source-v2:change', change });
     if (change.kind === 'remove') this.#drainOverflowMeasures();
@@ -1441,12 +1455,15 @@ export const encodeImageRegionAsPngDataUrl: ImageRegionEncoder = async (
     // `drawImage` reads an `<img>` in the file's own pixels: it drew the top
     // left two thirds of the picture, stretched (D235). The decoded file's
     // pixels are drawn instead, the region scaled to them.
-    bitmap = await createImageBitmap(image);
-    const scaleX = bitmap.width / image.naturalWidth;
-    const scaleY = bitmap.height / image.naturalHeight;
+    // Chrome makes no bitmap of an SVG that says no size of its own (a
+    // `viewBox` alone), which has no pixels to scale to: it is drawn as it is
+    // (D250).
+    bitmap = await createImageBitmap(image).catch(() => undefined);
+    const scaleX = bitmap ? bitmap.width / image.naturalWidth : 1;
+    const scaleY = bitmap ? bitmap.height / image.naturalHeight : 1;
     if (!(scaleX > 0) || !(scaleY > 0)) return undefined;
     context.drawImage(
-      bitmap,
+      bitmap ?? image,
       region.sourceX * scaleX,
       region.sourceY * scaleY,
       region.sourceWidth * scaleX,

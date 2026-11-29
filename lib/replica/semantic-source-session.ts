@@ -20,6 +20,8 @@ import {
   semanticSourceOrderPlacements,
   readSemanticSourceControllerMessage,
   readSemanticSourcePortIdentity,
+  readSemanticSourceProof,
+  readSemanticSourceRecord,
   semanticDisclosureRelationId,
   semanticStructuralMenuRelationId,
   semanticTabRelationId,
@@ -105,6 +107,7 @@ import {
 } from '../browser-scheduling';
 import type { ReplicaSourceDocumentIdentity } from './source-identity';
 import { sourceMutationMayChangeCurrentValue } from './source-mutation-filter';
+import { acknowledgePortDisconnect } from '../port-disconnect';
 import {
   askAboutSourceShadowRootsAbove,
   beginSourceShadowRootWalk,
@@ -1017,7 +1020,10 @@ export class SemanticSourceSession {
     if (this.#dirty) this.#scheduleScan();
   };
 
-  readonly #onDisconnect = (): void => this.dispose(false);
+  readonly #onDisconnect = (): void => {
+    acknowledgePortDisconnect();
+    this.dispose(false);
+  };
   readonly #onDomChange = (event: Event): void => {
     rememberSourceEventSecret(
       event,
@@ -1946,6 +1952,14 @@ export class SemanticSourceSession {
     try {
       const startedAt = now?.() ?? 0;
       const change = this.#semanticSourceDelta(scan);
+      const batchSheets = linkedSheets && semanticSourceBatchByteLength(
+        change?.records ?? scan.records,
+        change?.proofs ?? scan.proofs,
+        change?.delta,
+        linkedSheets,
+      ) <= MAX_SEMANTIC_SOURCE_BATCH_BYTES
+        ? linkedSheets
+        : undefined;
       const batch = change
         ? createSemanticSourceBatch(
             documentIdentity,
@@ -1953,7 +1967,7 @@ export class SemanticSourceSession {
             sequence,
             change.records,
             change.proofs,
-            { delta: change.delta, linkedSheets },
+            { delta: change.delta, linkedSheets: batchSheets },
           )
         : createSemanticSourceBatch(
             documentIdentity,
@@ -1961,7 +1975,7 @@ export class SemanticSourceSession {
             sequence,
             scan.records,
             scan.proofs,
-            { protocolVersion: this.#protocolVersion, linkedSheets },
+            { protocolVersion: this.#protocolVersion, linkedSheets: batchSheets },
           );
       this.environment.port.postMessage(batch);
       if (now) run.busyMs += now() - startedAt;
@@ -2501,7 +2515,13 @@ export class SemanticSourceSession {
     };
     const proofs: SemanticSourceProof[] = [];
     const proofIds = new Set<string>();
-    let batchBytes = 0;
+    // What goes with the batch besides has its part of the bytes (D250).
+    let batchBytes = semanticSourceBatchByteLength(
+      [],
+      [],
+      undefined,
+      this.#readLinkedSheets(),
+    );
     const selectStates = new WeakMap<Element, SelectStateSnapshot>();
     const disclosurePanels = new Set<Element>();
     // The panels offered cut, with what of each is offered (D219).
@@ -2534,6 +2554,7 @@ export class SemanticSourceSession {
         ? previous.revision
         : this.#sequence + 1;
       const proof = Object.freeze({ ...draft, revision }) as SemanticSourceProof;
+      if (revision !== previous?.revision && !readSemanticSourceProof(proof)) return false;
       const proofBytes = semanticSourceBatchByteLength([], [proof]);
       if (batchBytes + proofBytes > MAX_SEMANTIC_SOURCE_BATCH_BYTES) return false;
       // Held until the batch is posted (D164).
@@ -2820,15 +2841,22 @@ export class SemanticSourceSession {
         category: classification.category as SemanticSourceRecord['category'],
         gate,
         tagName: classification.facts.tagName,
-        type: classification.facts.type ?? '',
-        autocomplete: classification.facts.autocomplete ?? '',
-        role: classification.facts.role ?? '',
-        contentEditable: classification.facts.contentEditable ?? '',
+        // As the page wrote them, unless the channel carries no such token
+        // (an Office file's media type on a link, a line break in a role).
+        type: sentSourceToken(classification.facts.type, 64),
+        autocomplete: sentSourceToken(classification.facts.autocomplete, 512),
+        role: sentSourceToken(classification.facts.role, 128),
+        contentEditable: sentSourceToken(classification.facts.contentEditable, 32),
         text,
         presentation,
         ...(untranslated ? { untranslated: true as const } : {}),
         classifierVersion: SOURCE_SECRET_CLASSIFIER_VERSION,
       });
+      // One record the channel refuses is left out: in a batch, it ended the
+      // whole page's stream (D250). One posted before is known to pass.
+      if (
+        nodeRevision !== previous?.revision && !readSemanticSourceRecord(record)
+      ) return;
       const recordBytes = semanticSourceBatchByteLength([record]);
       if (batchBytes + recordBytes > MAX_SEMANTIC_SOURCE_BATCH_BYTES) return;
       // Held until the batch is posted (D164).
@@ -4533,6 +4561,12 @@ function semanticTextFingerprint(value: unknown): string {
     djb = (Math.imul(djb, 33) ^ code) >>> 0;
   }
   return `${text.length}:${fnv}:${djb}`;
+}
+
+/** A classification token as the channel carries it; see the protocol's bounds. */
+function sentSourceToken(value: string | null | undefined, maximum: number): string {
+  const token = (value ?? '').replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim();
+  return token.length <= maximum ? token : '';
 }
 
 function safelyReadAttribute(element: Element, name: string): string {

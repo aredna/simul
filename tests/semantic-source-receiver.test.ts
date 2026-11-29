@@ -2924,6 +2924,102 @@ describe('semantic source receiver', () => {
 
 });
 
+describe('what the page wrote over a presented tab (D250)', () => {
+  it('stands when the tab is no longer presented', () => {
+    const { document } = parseHTML(
+      '<html><body><div id="tab" role="tab" aria-selected="false">Account</div>' +
+      '<section id="panel" role="tabpanel" aria-hidden="true"><p>Loading</p></section></body></html>',
+    );
+    const tab = document.querySelector('#tab')!;
+    const panel = document.querySelector('#panel')!;
+    const nodes = new Map<number, Node>([[21, tab as unknown as Node], [22, panel as unknown as Node]]);
+    const presenter = new SemanticProofPresenter({ document } as never);
+    const receiver = new SemanticSourceReceiver({
+      document: identity,
+      replicaDocument: document as unknown as Document,
+      resolveNode: (nodeId: number) => nodes.get(nodeId),
+      applyProofs: (proofs: never) => presenter.apply(proofs),
+    } as never);
+    // As the engine writes an element's attributes: all of them anew.
+    const patch = (element: Element, attributes: Record<string, string>) => {
+      for (const { name } of [...element.attributes]) element.removeAttribute(name);
+      for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+      receiver.refreshBindings(true);
+    };
+    const batch = (sequence: number, proofs: readonly SemanticSourceProof[]) =>
+      receiver.applyBatch(createSemanticSourceBatch(
+        identity, 'read-v1-111111', sequence, [], proofs,
+      ));
+    expect(batch(1, [tabStateProof(1, false)])).toBeDefined();
+    expect(panel.getAttribute('aria-hidden')).toBe('true');
+
+    patch(tab as unknown as Element, { id: 'tab', role: 'tab', 'aria-selected': 'true' });
+    patch(panel as unknown as Element, { id: 'panel', role: 'tabpanel', 'aria-hidden': 'false' });
+    expect(batch(2, [tabStateProof(2, true)])).toBeDefined();
+    expect(panel.getAttribute('aria-hidden')).toBe('false');
+
+    expect(batch(3, [])).toBeDefined();
+    expect(panel.getAttribute('aria-hidden')).toBe('false');
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    expect(panel.outerHTML).not.toContain('data-simul');
+    expect(tab.outerHTML).not.toContain('data-simul');
+  });
+
+  it('is put back as it was when the page wrote nothing', () => {
+    const { document } = parseHTML(
+      '<html><body><div id="tab" role="tab">Account</div>' +
+      '<section role="tabpanel"><p>Text</p></section></body></html>',
+    );
+    const before = document.body.innerHTML;
+    const nodes = new Map<number, unknown>([
+      [21, document.querySelector('#tab')],
+      [22, document.querySelector('section')],
+    ]);
+    const presenter = new SemanticProofPresenter({ document } as never);
+    const receiver = new SemanticSourceReceiver({
+      document: identity,
+      replicaDocument: document as unknown as Document,
+      resolveNode: (nodeId: number) => nodes.get(nodeId),
+      applyProofs: (proofs: never) => presenter.apply(proofs),
+    } as never);
+    receiver.applyBatch(createSemanticSourceBatch(
+      identity, 'read-v1-111111', 1, [], [tabStateProof(1, true)],
+    ));
+    expect(document.body.innerHTML).not.toBe(before);
+    receiver.clear();
+    expect(document.body.innerHTML).toBe(before);
+  });
+});
+
+describe('what left the page\'s state (D250)', () => {
+  it('is forgotten: one that comes back starts anew, and one that stayed does not go back', () => {
+    const { document } = parseHTML(
+      '<html><body><select><option id="a">A</option><option id="b">B</option></select></body></html>',
+    );
+    const nodes = new Map<number, unknown>([
+      [31, document.querySelector('#a')],
+      [32, document.querySelector('#b')],
+    ]);
+    const receiver = new SemanticSourceReceiver({
+      document: identity,
+      replicaDocument: document as unknown as Document,
+      resolveNode: (nodeId: number) => nodes.get(nodeId),
+    } as never);
+    const batch = (sequence: number, records: readonly SemanticSourceRecord[]) =>
+      receiver.applyBatch(createSemanticSourceBatch(
+        identity, 'read-v1-111111', sequence, records,
+      ));
+    expect(batch(1, [optionLabelRecord(31, 'One', 5), optionLabelRecord(32, 'Two', 5)]))
+      .toBeDefined();
+    expect(batch(2, [optionLabelRecord(32, 'Two', 5)])).toBeDefined();
+    expect(batch(3, [optionLabelRecord(31, 'One again', 3), optionLabelRecord(32, 'Two', 5)]))
+      .toBeDefined();
+    // A record that is held is never taken back to an older one.
+    expect(batch(4, [optionLabelRecord(31, 'Older', 2), optionLabelRecord(32, 'Two', 5)]))
+      .toBeUndefined();
+  });
+});
+
 /** Menu `index` of a replica built as `w`, `t`, `p` and its link (D179). */
 function numberedMenuProof(
   index: number,

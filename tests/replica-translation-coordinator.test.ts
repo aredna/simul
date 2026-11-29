@@ -639,6 +639,74 @@ describe('ReplicaTranslationCoordinator', () => {
     expect(onBackgroundResult).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['a waiting text that changed', 2, 'Adiós', 3, true],
+    ['a waiting text that went', 2, undefined, 2, true],
+    ['a waiting text that needs no translation now', 2, '42', 2, false],
+    ['the text in translation, changed', 1, 'Adiós', 3, true],
+  ] as const)('is complete with %s (D250)', async (_, nodeId, changedTo, completed, shown) => {
+    const waiting: (() => void)[] = [];
+    const { provider } = fakeProvider((source) => new Promise((resolve) => {
+      waiting.push(() => resolve(`en:${source}`));
+    }));
+    const surface = new FakeSurface([
+      record(1, 1, 'Hola'),
+      record(2, 1, 'Mundo'),
+      record(3, 1, 'Gato'),
+    ]);
+    const coordinator = new ReplicaTranslationCoordinator(provider, surface);
+    const running = coordinator.translateCurrent(pair);
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+
+    if (changedTo === undefined) {
+      surface.records = surface.records.filter((current) => current.nodeId !== nodeId);
+      coordinator.handleSourceCommit({
+        ...commitFor(surface, []),
+        changes: [{ kind: 'remove', document: documentIdentity, nodeId, revision: 2 }],
+      });
+    } else {
+      const changed = record(nodeId, 2, changedTo);
+      surface.records = surface.records.map((current) =>
+        current.nodeId === nodeId ? changed : current);
+      coordinator.handleSourceCommit(commitFor(surface, [changed]));
+    }
+    const settled = vi.fn();
+    void running.then(settled);
+    while (settled.mock.calls.length === 0) {
+      waiting.splice(0).forEach((resolve) => resolve());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    const result = await running;
+    expect(result).toMatchObject({ total: completed, completed });
+    expect(isCompleteReplicaTranslationResult(result)).toBe(true);
+    expect(surface.records.every((current) =>
+      surface.projections.some((projection) =>
+        projection.nodeId === current.nodeId && projection.source === current.source)))
+      .toBe(shown);
+  });
+
+  it('translates live text that came during a run the reader cancelled (D250)', async () => {
+    const { provider } = fakeProvider((source, signal) => new Promise((resolve, reject) => {
+      if (source === 'En vivo') resolve('en:En vivo');
+      else signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    const surface = new FakeSurface([record(1, 1, 'Hola'), record(2, 1, 'Mundo')]);
+    const coordinator = new ReplicaTranslationCoordinator(provider, surface);
+    const cancel = new AbortController();
+    const running = coordinator.translateCurrent(pair, { signal: cancel.signal });
+    await vi.waitFor(() => expect(provider.createSession).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const live = record(3, 2, 'En vivo');
+    surface.records = [...surface.records, live];
+    coordinator.handleSourceCommit(commitFor(surface, [live]));
+    cancel.abort();
+
+    await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(surface.projections).toHaveLength(1));
+    expect(surface.projections[0]).toMatchObject({ nodeId: 3, translated: 'en:En vivo' });
+  });
+
   it('starts a clean current-lease drain after recovery interrupts live work', async () => {
     let resolveObsolete!: (value: string) => void;
     const translate = vi.fn((source: string) => {

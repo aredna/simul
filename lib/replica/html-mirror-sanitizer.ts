@@ -620,6 +620,8 @@ interface SerializeContext {
   readonly slotRegions: Map<Element, SourceSlotRegion>;
   /** The note of the reader this read is for; see `SourceSlotReadings`. */
   readonly slotReadings: SourceSlotReadings | undefined;
+  /** The preview, which notes no slot: what the reader's frames hold (D246). */
+  readonly frameInset?: HtmlMirrorFrameInsetReader;
   /** A read in slices, or a preview, may leave content for later (D163). */
   readonly cut?: SourceReadCut;
 }
@@ -1990,8 +1992,8 @@ function readSourceHeldBox(element: Element): HtmlMirrorHeldBox | undefined {
       Number.isFinite(value)
         ? Math.max(low, Math.min(MAX_HTML_MIRROR_HELD_BOX, Math.round(value * 100) / 100))
         : 0;
-    const width = clamp(rect.width, 0);
-    const height = clamp(rect.height, 0);
+    const width = clamp(untransformedSize(rect.width, element, 'offsetWidth'), 0);
+    const height = clamp(untransformedSize(rect.height, element, 'offsetHeight'), 0);
     if (width === 0 && height === 0) return undefined;
     const margin = (side: string) => clamp(
       Number.parseFloat(style.getPropertyValue(`margin-${side}`)),
@@ -2008,6 +2010,20 @@ function readSourceHeldBox(element: Element): HtmlMirrorHeldBox | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The size the box has in the layout, which a transform of it, or of what it
+ * stands in, does not change: the mirror draws that transform itself (D250).
+ * The layout's own number is whole; the painted one is kept where they agree.
+ */
+function untransformedSize(
+  painted: number,
+  element: Element,
+  property: 'offsetWidth' | 'offsetHeight',
+): number {
+  const laidOut: unknown = (element as HTMLElement)[property];
+  return typeof laidOut === 'number' && Math.abs(laidOut - painted) >= 1 ? laidOut : painted;
 }
 
 /** Revalidates a transported graph and returns an immutable safe copy. */
@@ -4042,6 +4058,7 @@ export interface SourcePreviewOptions {
   /** Nodes in all; a page past it gets no preview (`undefined`). */
   readonly maxNodes?: number;
   readonly now?: () => number;
+  readonly frameInset?: HtmlMirrorFrameInsetReader;
 }
 
 /**
@@ -4322,6 +4339,7 @@ export function sanitizeSourcePreview(
       secretAncestors: createSourceSecretAncestorMemo(),
       slotRegions: new Map(),
       slotReadings: undefined,
+      ...(options.frameInset ? { frameInset: options.frameInset } : {}),
       cut,
     });
     if (!root || root.kind !== 'element' || root.tagName !== 'html') {
@@ -8413,24 +8431,23 @@ export function isHtmlMirrorLeftOutTagName(
 
 /**
  * What another site's frame shows, as its own reader read it (D246): set by
- * the page's reader for its document, asked for each frame that holds a box.
+ * the page's reader for its own reads, asked for each frame that holds a box.
+ * A tab may have a reader for each of two mirrors, so a reader is known by
+ * the note its reads carry, not by the document (D250).
  */
 export type HtmlMirrorFrameInsetReader = (
   frame: Element,
 ) => HtmlMirrorFrameGraph | undefined;
 
-const FRAME_INSET_READERS = new WeakMap<Document, HtmlMirrorFrameInsetReader>();
+const FRAME_INSET_READERS = new WeakMap<SourceSlotReadings, HtmlMirrorFrameInsetReader>();
 
-/** `reader` undefined takes away `installed`, if it is the one installed. */
+/** `reader` undefined takes away the one installed for `readings`. */
 export function installHtmlMirrorFrameInsetReader(
-  sourceDocument: Document,
+  readings: SourceSlotReadings,
   reader: HtmlMirrorFrameInsetReader | undefined,
-  installed?: HtmlMirrorFrameInsetReader,
 ): void {
-  if (reader) FRAME_INSET_READERS.set(sourceDocument, reader);
-  else if (FRAME_INSET_READERS.get(sourceDocument) === installed) {
-    FRAME_INSET_READERS.delete(sourceDocument);
-  }
+  if (reader) FRAME_INSET_READERS.set(readings, reader);
+  else FRAME_INSET_READERS.delete(readings);
 }
 
 /**
@@ -8450,8 +8467,8 @@ function serializeFrameInset(
     context.nonContentRegion || context.styleRegion ||
     context.hardSecretRegion || context.visibilityHidden
   ) return undefined;
-  const ownerDocument = element.ownerDocument;
-  const reader = ownerDocument && FRAME_INSET_READERS.get(ownerDocument);
+  const reader = context.frameInset ??
+    (context.slotReadings && FRAME_INSET_READERS.get(context.slotReadings));
   let graph: HtmlMirrorFrameGraph | undefined;
   try {
     graph = reader?.(element);

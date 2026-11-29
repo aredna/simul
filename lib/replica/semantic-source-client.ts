@@ -1,5 +1,6 @@
 import type { ReplicaCaptureRequest } from './contracts';
 import { createReplicaIdentity } from './replica-identity';
+import { acknowledgePortDisconnect } from '../port-disconnect';
 import type { ReplicaReadScope } from './read-scope-policy';
 import { replicaReadScopeFingerprint } from './read-scope-policy';
 import {
@@ -185,6 +186,7 @@ class ChromeSemanticSourceLease implements SemanticSourceStreamLease {
   };
 
   readonly #onDisconnect = (): void => {
+    acknowledgePortDisconnect();
     if (this.#disposed) return;
     // The page let the start go before any batch: a page script that knows
     // only version 2 does that to a start of version 3 (D179).

@@ -5,8 +5,11 @@ import {
   HTML_MIRROR_FRAME_TOKEN_KEY,
   MAX_HTML_MIRROR_FRAMES,
   createHtmlMirrorFramePortName,
+  createHtmlMirrorFrameToken,
   htmlMirrorFrameBoxCss,
   htmlMirrorFrameInsetNode,
+  htmlMirrorFrameTokenPrefix,
+  isFrameToken,
   isHtmlMirrorFramesWanted,
   probeHtmlMirrorChildFrame,
   readHtmlMirrorFrameContent,
@@ -22,6 +25,7 @@ import {
 } from '../lib/replica/html-mirror-frame-source';
 import { HtmlMirrorFrameRelay } from '../lib/replica/html-mirror-frame-relay';
 import {
+  createSourceSlotReadings,
   installHtmlMirrorFrameInsetReader,
   readHtmlMirrorNode,
   sanitizeSourceDocument,
@@ -32,7 +36,7 @@ import { WeakNodeIdRegistry } from '../lib/replica/html-mirror-source';
 import { sourceSecretPlaceholderTagName } from '../lib/replica/source-secret-classifier';
 import { DEFAULT_HTML_MIRROR_LIMIT_SETTINGS } from '../lib/replica/html-mirror-limits';
 
-const TOKEN = '6f1c2d3e-4b5a-4c6d-8e7f-001122334455';
+const TOKEN = `${htmlMirrorFrameTokenPrefix('session-1')}001122334455667788990011`;
 
 beforeEach(() => {
   // The readers test nodes against the DOM's own classes.
@@ -105,8 +109,9 @@ describe('a frame of another site in the mirror (D246)', () => {
 
   it('finds the page\'s own frames and no other', () => {
     const top = {} as Window;
-    const own = { top, parent: top } as unknown as Window;
-    const nested = { top, parent: own } as unknown as Window;
+    const size = { innerWidth: 388, innerHeight: 44 };
+    const own = { top, parent: top, ...size } as unknown as Window;
+    const nested = { top, parent: own, ...size } as unknown as Window;
     const run = (self: Window) => {
       vi.stubGlobal('window', self);
       try {
@@ -117,6 +122,28 @@ describe('a frame of another site in the mirror (D246)', () => {
     };
     expect(run(own)).toBe(true);
     expect(run(nested)).toBe(false);
+    // A hidden frame, or a point, uses up none of the dozen (D250).
+    expect(run({ ...own, innerWidth: 0, innerHeight: 0 } as unknown as Window)).toBe(false);
+    expect(run({ ...own, innerWidth: 1, innerHeight: 1 } as unknown as Window)).toBe(false);
+  });
+
+  it('makes a token of random values, with its mirror\'s own first digits (D250)', () => {
+    // A page that is not secure has no `crypto.randomUUID`.
+    const { crypto } = globalThis;
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(bytes),
+    });
+    try {
+      const first = createHtmlMirrorFrameToken('session-1');
+      const second = createHtmlMirrorFrameToken('session-1');
+      expect(isFrameToken(first)).toBe(true);
+      expect(first).toHaveLength(32);
+      expect(second).not.toBe(first);
+      expect(second.slice(0, 8)).toBe(first.slice(0, 8));
+      expect(createHtmlMirrorFrameToken('session-2').slice(0, 8)).not.toBe(first.slice(0, 8));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -125,9 +152,10 @@ describe('the frame inset in the page\'s read (D246)', () => {
     const { document, window } = frameFixture();
     const reader = vi.fn((frame: Element) =>
       frame.id === 'gsi' ? sampleGraph('Sign in with Google') : undefined);
-    installHtmlMirrorFrameInsetReader(document, reader);
+    const readings = createSourceSlotReadings();
+    installHtmlMirrorFrameInsetReader(readings, reader);
     try {
-      const graph = sanitizeSourceDocument(document, window, new WeakNodeIdRegistry())!;
+      const graph = readDocument(document, window, readings)!;
       const text = JSON.stringify(graph.root);
       expect(text).toContain('Sign in with Google');
       expect(text).not.toContain('accounts.google.com');
@@ -140,7 +168,7 @@ describe('the frame inset in the page\'s read (D246)', () => {
       expect(other.opaquePlaceholder).toBe(true);
       expect(reader).toHaveBeenCalledTimes(2);
     } finally {
-      installHtmlMirrorFrameInsetReader(document, undefined, reader);
+      installHtmlMirrorFrameInsetReader(readings, undefined);
     }
   });
 
@@ -158,13 +186,14 @@ describe('the frame inset in the page\'s read (D246)', () => {
     } as HtmlMirrorFrameGraph;
     const reader = vi.fn((frame: Element) => (
       frame.id === 'gsi' ? many : frame.id === 'hidden-frame' ? sampleGraph('hidden') : undefined));
-    installHtmlMirrorFrameInsetReader(document, reader);
+    const readings = createSourceSlotReadings();
+    installHtmlMirrorFrameInsetReader(readings, reader);
     try {
-      const graph = sanitizeSourceDocument(document, window, new WeakNodeIdRegistry())!;
+      const graph = readDocument(document, window, readings)!;
       expect(JSON.stringify(graph.root)).not.toContain('"shadowRoot"');
       expect(reader.mock.calls.map(([frame]) => frame.id)).not.toContain('hidden-frame');
     } finally {
-      installHtmlMirrorFrameInsetReader(document, undefined, reader);
+      installHtmlMirrorFrameInsetReader(readings, undefined);
     }
   });
 });
@@ -179,13 +208,86 @@ describe('the reader in a frame (D246)', () => {
     frame.emit({ source: {}, data: { [HTML_MIRROR_FRAME_TOKEN_KEY]: TOKEN } });
     frame.emit({ source: top, data: { [HTML_MIRROR_FRAME_TOKEN_KEY]: TOKEN, more: 1 } });
     frame.emit({ source: top, data: { [HTML_MIRROR_FRAME_TOKEN_KEY]: 'short' } });
-    expect(tokens.token()).toBeUndefined();
+    expect(tokens.token('session-1')).toBeUndefined();
     frame.emit({ source: top, data: { [HTML_MIRROR_FRAME_TOKEN_KEY]: TOKEN } });
-    expect(tokens.token()).toBe(TOKEN);
+    expect(tokens.token('session-1')).toBe(TOKEN);
+    expect(heard).toHaveBeenCalledTimes(1);
+    // The same token again has nothing read again (D250).
+    frame.emit({ source: top, data: { [HTML_MIRROR_FRAME_TOKEN_KEY]: TOKEN } });
     expect(heard).toHaveBeenCalledTimes(1);
     // Not in the top page, nor in a frame inside a frame.
     expect(listenForHtmlMirrorFrameToken(top as unknown as Window)).toBeUndefined();
     expect(listenForHtmlMirrorFrameToken(new FakeWindow(top, frame) as unknown as Window)).toBeUndefined();
+  });
+
+  it('sends what it reads under the token of its own mirror, where two mirrors show the tab (D250)', () => {
+    const { document, window } = parseHTML(
+      '<!doctype html><html><head></head><body><div id="b">One</div></body></html>',
+    );
+    const top = new FakeWindow();
+    const frame = new FakeWindow(top, top);
+    const tokens = listenForHtmlMirrorFrameToken(frame as unknown as Window)!;
+    const open = (sessionId: string) => {
+      const port = new FakePort(createHtmlMirrorFramePortName(sessionId));
+      let mutated!: MutationCallback;
+      const timers: Array<() => void> = [];
+      new HtmlMirrorFrameSourceSession({
+        port: port as unknown as Browser.runtime.Port,
+        document,
+        window: window as unknown as Window,
+        registry: new WeakNodeIdRegistry(),
+        tokens,
+        now: () => 0,
+        createMutationObserver: (callback) => {
+          mutated = callback;
+          return { observe: vi.fn(), disconnect: vi.fn() };
+        },
+        setTimer: (callback) => timers.push(callback),
+        clearTimer: () => undefined,
+      });
+      port.emitMessage({
+        kind: 'simul:html-mirror-frame-v1:start',
+        fidelityPolicy: 'conservative',
+        limits: DEFAULT_HTML_MIRROR_LIMIT_SETTINGS,
+      });
+      return {
+        sent: () => port.posts.map((message) => readHtmlMirrorFrameContent(message)!.token),
+        change: () => {
+          mutated([], {} as MutationObserver);
+          for (const timer of timers.splice(0)) timer();
+        },
+      };
+    };
+    const give = (token: string) =>
+      frame.emit({ source: top, data: { [HTML_MIRROR_FRAME_TOKEN_KEY]: token } });
+    const a = createHtmlMirrorFrameToken('mirror-a');
+    const b = createHtmlMirrorFrameToken('mirror-b');
+    const first = open('mirror-a');
+    give(a);
+    expect(first.sent()).toEqual([a]);
+    const second = open('mirror-b');
+    give(b);
+    expect(first.sent()).toEqual([a]);
+    expect(second.sent()).toEqual([b]);
+
+    document.querySelector('#b')!.textContent = 'Two';
+    first.change();
+    second.change();
+    expect(first.sent()).toEqual([a, a]);
+    expect(second.sent()).toEqual([b, b]);
+
+    // Other mirrors that come and go take no mirror's token away.
+    for (let index = 0; index < 20; index += 1) {
+      give(createHtmlMirrorFrameToken(`mirror-${index}`));
+    }
+    document.querySelector('#b')!.textContent = 'Three';
+    first.change();
+    expect(first.sent()).toEqual([a, a, a]);
+    // The mirror's page reader starts again: its new token.
+    const again = createHtmlMirrorFrameToken('mirror-a');
+    give(again);
+    expect(first.sent()).toEqual([a, a, a, again]);
+    expect(second.sent()).toEqual([b, b]);
   });
 
   it('reads its document once it has the token, and again only what changed', () => {
@@ -345,6 +447,46 @@ describe('the panel\'s relay of frames (D246)', () => {
     expect(injected).toEqual(['gsi']);
   });
 
+  it('draws the other frames while one is still loading (D250)', async () => {
+    const posted: Array<{ readonly kind: string }> = [];
+    const connected: string[] = [];
+    let loaded!: () => void;
+    let listed = 0;
+    const relay = new HtmlMirrorFrameRelay({
+      tabId: 7,
+      sessionId: 'session-1',
+      fidelityPolicy: 'conservative',
+      limits: DEFAULT_HTML_MIRROR_LIMIT_SETTINGS,
+      showEverything: false,
+      post: (message) => posted.push(message),
+      listFrames: async () => {
+        listed += 1;
+        return ['slow', 'quick', ...(listed > 1 ? ['late'] : [])].map((documentId, index) => ({
+          frameId: index + 1, documentId, result: true,
+        }));
+      },
+      injectReader: (_tabId, documentId) => documentId === 'slow'
+        ? new Promise((resolve) => {
+            loaded = resolve;
+          })
+        : Promise.resolve(),
+      connect: (_tabId, _frameId, documentId, name) => {
+        connected.push(documentId);
+        return new FakePort(name) as unknown as Browser.runtime.Port;
+      },
+    });
+    relay.look();
+    await vi.waitFor(() => expect(connected).toEqual(['quick']));
+    await vi.waitFor(() => expect(posted.map(({ kind }) => kind))
+      .toEqual(['simul:html-mirror-v2:frames-ready']));
+    // Asked again: the new frame too, and nothing twice.
+    relay.look();
+    await vi.waitFor(() => expect(connected).toEqual(['quick', 'late']));
+    loaded();
+    await vi.waitFor(() => expect(connected).toEqual(['quick', 'late', 'slow']));
+    relay.dispose();
+  });
+
   it('reads at most a dozen frames of a page', async () => {
     const ports: FakePort[] = [];
     const relay = new HtmlMirrorFrameRelay({
@@ -370,6 +512,22 @@ describe('the panel\'s relay of frames (D246)', () => {
     expect(ports.every((port) => port.disconnect.mock.calls.length === 1)).toBe(true);
   });
 });
+
+function readDocument(
+  document: Document,
+  window: Window,
+  readings: ReturnType<typeof createSourceSlotReadings>,
+) {
+  return sanitizeSourceDocument(
+    document,
+    window,
+    new WeakNodeIdRegistry(),
+    undefined,
+    undefined,
+    undefined,
+    readings,
+  );
+}
 
 function sampleGraph(text: string): HtmlMirrorFrameGraph {
   const element = (id: number, tagName: string, children: HtmlMirrorNode[] = []) => ({

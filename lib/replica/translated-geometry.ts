@@ -91,9 +91,25 @@ interface SourceBox {
   readonly neededHeight: number;
 }
 
+/** The page's own declarations, kept for as long as the element lives. */
+const PAGE_DECLARATIONS = new WeakMap<Element, Map<string, SavedDeclaration>>();
+
+/**
+ * Puts back a style attribute read earlier, when the box may have been locked
+ * and may be released since (D250): the lock does not come back with it. A
+ * box that is locked now is locked again by the next layout.
+ */
+export function restoreStyleWithoutStaleLock(
+  element: HTMLElement,
+  value: string | null,
+): void {
+  const locked = hasLockMarker(sourceProperty(element, 'style'));
+  if (value === null) sourceCall(element, 'removeAttribute', 'style');
+  else sourceCall(element, 'setAttribute', 'style', value);
+  if (!locked) unlockBox(element);
+}
+
 export class TranslatedGeometryLock {
-  /** The page's own declarations, kept for as long as the element lives. */
-  readonly #pageDeclarations = new WeakMap<HTMLElement, Map<string, SavedDeclaration>>();
   readonly #locked = new Set<HTMLElement>();
 
   get lockedCount(): number {
@@ -102,7 +118,7 @@ export class TranslatedGeometryLock {
 
   /** Returns every locked box to the page's own styles. */
   release(): void {
-    for (const element of this.#locked) this.#unlock(element);
+    for (const element of this.#locked) unlockBox(element);
     this.#locked.clear();
   }
 
@@ -139,7 +155,7 @@ export class TranslatedGeometryLock {
     const style = sourceProperty(box, 'style');
     // A restored style attribute (a disclosure closing, a patch rollback) can
     // bring back an earlier lock; its page values are the ones saved then.
-    const earlier = this.#pageDeclarations.get(box);
+    const earlier = PAGE_DECLARATIONS.get(box);
     if (!earlier || !hasLockMarker(style)) {
       const saved = new Map<string, SavedDeclaration>();
       for (const property of LOCKED_PROPERTIES) {
@@ -150,7 +166,7 @@ export class TranslatedGeometryLock {
             : '',
         });
       }
-      this.#pageDeclarations.set(box, saved);
+      PAGE_DECLARATIONS.set(box, saved);
     }
     this.#locked.add(box);
     style.setProperty(GEOMETRY_LOCK_MARKER, GEOMETRY_LOCK_VALUE);
@@ -165,23 +181,6 @@ export class TranslatedGeometryLock {
     setImportant(style, 'flex-grow', '0');
     setImportant(style, 'flex-shrink', '0');
     setImportant(style, 'flex-basis', 'auto');
-  }
-
-  #unlock(element: HTMLElement): void {
-    const style = sourceProperty(element, 'style');
-    // A patch that rewrote the style attribute already put the page's
-    // current declarations back; restoring older ones would undo them.
-    if (!hasLockMarker(style)) return;
-    const saved = this.#pageDeclarations.get(element);
-    for (const property of LOCKED_PROPERTIES) {
-      const declaration = saved?.get(property);
-      if (declaration?.value) {
-        style.setProperty(property, declaration.value, declaration.priority);
-      } else {
-        style.removeProperty(property);
-      }
-    }
-    if (!sourceCall(element, 'getAttribute', 'style')?.trim()) sourceCall(element, 'removeAttribute', 'style');
   }
 
   /** Shrinks translated text until it fits the page's box, a few layouts at most. */
@@ -322,6 +321,23 @@ function composedParentElement(node: Node): Element | undefined {
 }
 
 /** An inline `all: initial` reads back as `initial` for every custom property. */
+function unlockBox(element: HTMLElement): void {
+  const style = sourceProperty(element, 'style');
+  // A patch that rewrote the style attribute already put the page's
+  // current declarations back; restoring older ones would undo them.
+  if (!hasLockMarker(style)) return;
+  const saved = PAGE_DECLARATIONS.get(element);
+  for (const property of LOCKED_PROPERTIES) {
+    const declaration = saved?.get(property);
+    if (declaration?.value) {
+      style.setProperty(property, declaration.value, declaration.priority);
+    } else {
+      style.removeProperty(property);
+    }
+  }
+  if (!sourceCall(element, 'getAttribute', 'style')?.trim()) sourceCall(element, 'removeAttribute', 'style');
+}
+
 function hasLockMarker(style: CSSStyleDeclaration): boolean {
   return style.getPropertyValue(GEOMETRY_LOCK_MARKER).trim() === GEOMETRY_LOCK_VALUE;
 }

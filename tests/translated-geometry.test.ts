@@ -1,6 +1,7 @@
 import { parseHTML } from 'linkedom';
 import { describe, expect, it } from 'vitest';
 
+import { installReadOnlyReplicaDisclosure } from '../lib/replica/read-only-disclosure';
 import {
   GEOMETRY_LOCK_MARKER,
   MIN_TRANSLATED_FONT_SCALE,
@@ -49,6 +50,35 @@ describe('translated geometry lock', () => {
 
     expect(fixture.measuredTexts[0]).toBe('x'.repeat(40));
     expect(fixture.element('#p').textContent).toBe('y'.repeat(80));
+  });
+
+  it('does not come back with a menu that was put up while its trigger was locked (D250)', () => {
+    const fixture = createFixture(
+      '<nav><p id="p" style="color: red">SOURCE</p><ul id="menu"><li>One</li></ul></nav>',
+    );
+    const { entry } = fixture.translate('#p', 'x'.repeat(40), 'y'.repeat(80));
+    const trigger = fixture.element('#p');
+    const put = () => installReadOnlyReplicaDisclosure({
+      anchor: trigger,
+      trigger,
+      panel: fixture.element('#menu'),
+      presentation: 'inline',
+      survivesRefresh: true,
+    });
+    fixture.lock.lock([entry], fixture.view);
+    const menu = put()!;
+    // "Keep geometry" goes off, then a live change takes the menu down.
+    fixture.lock.release();
+    expect(trigger.style.getPropertyValue(GEOMETRY_LOCK_MARKER)).toBe('');
+    menu.dispose();
+    expect(trigger.style.getPropertyValue(GEOMETRY_LOCK_MARKER)).toBe('');
+    expect(trigger.style.getPropertyValue('height')).toBe('');
+    expect(trigger.style.getPropertyValue('color')).toBe('red');
+
+    // With "Keep geometry" on, the lock stays as the menu goes.
+    fixture.lock.lock([entry], fixture.view);
+    put()!.dispose();
+    expect(trigger.style.getPropertyValue('height')).toBe('48px');
   });
 
   it('leaves text that fits at its size and restores the page styles', () => {

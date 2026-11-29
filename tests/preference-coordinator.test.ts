@@ -14,7 +14,9 @@ import {
   permissionOriginsForMode,
   type CompanionPreferences,
 } from '../lib/preferences';
+import { removeRemovableHostOrigins } from '../lib/required-host-permissions';
 import {
+  effectiveReplicaReadScope,
   replicaReadScopeFingerprint,
   replicaReadScopeForProfile,
 } from '../lib/replica/read-scope-policy';
@@ -229,6 +231,63 @@ describe('preference coordinator', () => {
     // Chrome keeps what the manifest requires; the rest goes.
     expect(adapter.hasGrant('<all_urls>')).toBe(true);
     expect(adapter.hasGrant('https://site.example/*')).toBe(false);
+  });
+
+  it('keeps the saved sites when image text goes off and the manifest requires all sites (D250)', async () => {
+    const adapter = new MemoryPreferenceAdapter({
+      ...parseCompanionPreferences(DEFAULT_COMPANION_PREFERENCES),
+      imageTranslationEnabled: true,
+      autoTranslateOrigins: ['https://a.example', 'https://b.example'],
+      grantedPermissionOrigins: ['<all_urls>'],
+      readScopeSetupVersion: 1,
+    });
+    // Chrome lists the required pattern alone: a site's own grant is inside it.
+    adapter.grant('<all_urls>');
+    adapter.required = ['<all_urls>'];
+    // As Simul's own adapter: what the manifest requires is not asked away.
+    const remove = adapter.remove.bind(adapter);
+    adapter.remove = (origins) =>
+      removeRemovableHostOrigins(origins, adapter.required, remove);
+    const result = await new PreferenceCoordinator(adapter).run({
+      type: 'simul:preferences:patch-image-analysis',
+      expectedResetRevision: 0,
+      patch: { imageTranslationEnabled: false },
+    });
+    expect(result.applied).toBe(true);
+    expect(result.preferences.imageTranslationEnabled).toBe(false);
+    expect(result.preferences.autoTranslateOrigins).toEqual([
+      'https://a.example',
+      'https://b.example',
+    ]);
+  });
+
+  it('counts a chosen read profile in the public edition from when it is saved (D250)', async () => {
+    const stored = {
+      ...parseCompanionPreferences(DEFAULT_COMPANION_PREFERENCES),
+      readScopeSetupVersion: 0 as const,
+      replicaReadScope: replicaReadScopeForProfile('standard'),
+    };
+    const choose = async (edition: 'public' | 'dev') => {
+      const adapter = new MemoryPreferenceAdapter(stored);
+      const result = await new PreferenceCoordinator(adapter, undefined, edition).run({
+        type: 'simul:preferences:patch-read-scope',
+        patch: { replicaReadScope: replicaReadScopeForProfile('page-only') },
+        expectedResetRevision: 0,
+        expectedReadScopeFingerprint: replicaReadScopeFingerprint(
+          effectiveReplicaReadScope(stored.replicaReadScope, 0, edition),
+        ),
+      });
+      expect(result.applied).toBe(true);
+      return result.preferences;
+    };
+    const chosen = await choose('public');
+    expect(effectiveReplicaReadScope(
+      chosen.replicaReadScope,
+      chosen.readScopeSetupVersion,
+      'public',
+    )).toEqual(replicaReadScopeForProfile('page-only'));
+    // The dev edition still asks its first-run question.
+    expect((await choose('dev')).readScopeSetupVersion).toBe(0);
   });
 
   it('keeps reset cleanup durable until permission, transient, and offscreen cleanup all succeed', async () => {

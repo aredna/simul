@@ -9,6 +9,7 @@ import {
   MAX_HTML_MIRROR_FRAME_BYTES,
   MAX_HTML_MIRROR_FRAME_NODES,
   countHtmlMirrorNodes,
+  htmlMirrorFrameTokenPrefix,
   isFrameToken,
   readHtmlMirrorFramePortSessionId,
   readHtmlMirrorFrameStart,
@@ -24,6 +25,7 @@ import {
 } from './html-mirror-sanitizer';
 import { applyHtmlMirrorLimitSettings } from './html-mirror-limits';
 import { applySourcePrivacyFiltersOff } from './source-privacy-mode';
+import { acknowledgePortDisconnect } from '../port-disconnect';
 import type { SelectableReplicaFidelityPolicy } from './fidelity-policy';
 import type { SourceDocumentSecretScan } from './semantic-source-session';
 
@@ -38,9 +40,12 @@ const FRAME_READ_INTERVAL_MS = 400;
 const FRAME_POLL_MS = 2_000;
 const FRAME_POLL_MAX_READ_MS = 8;
 
-/** The token the page's reader posted this frame, and who waits for it. */
+/** Tokens kept for mirrors whose reader in the frame has not started yet. */
+const MAX_FRAME_TOKENS = 8;
+
+/** The token a mirror's reader in the page posted this frame, and who waits for it. */
 export interface HtmlMirrorFrameTokenListener {
-  readonly token: () => string | undefined;
+  readonly token: (sessionId: string) => string | undefined;
   readonly listen: (callback: () => void) => () => void;
 }
 
@@ -58,7 +63,7 @@ export function listenForHtmlMirrorFrameToken(
   } catch {
     return undefined;
   }
-  let token: string | undefined;
+  const tokens = new Map<string, string>();
   const callbacks = new Set<() => void>();
   const onMessage = (event: MessageEvent): void => {
     try {
@@ -69,7 +74,16 @@ export function listenForHtmlMirrorFrameToken(
         Object.keys(data).length !== 1 ||
         !isFrameToken((data as Record<string, unknown>)[HTML_MIRROR_FRAME_TOKEN_KEY])
       ) return;
-      token = (data as Record<string, string>)[HTML_MIRROR_FRAME_TOKEN_KEY];
+      const token = (data as Record<string, string>)[HTML_MIRROR_FRAME_TOKEN_KEY]!;
+      const prefix = token.slice(0, 8);
+      // Posted again while the frame is blank: nothing to read again.
+      if (tokens.get(prefix) === token) return;
+      tokens.delete(prefix);
+      tokens.set(prefix, token);
+      for (const oldest of tokens.keys()) {
+        if (tokens.size <= MAX_FRAME_TOKENS) break;
+        tokens.delete(oldest);
+      }
     } catch {
       return;
     }
@@ -81,7 +95,7 @@ export function listenForHtmlMirrorFrameToken(
     return undefined;
   }
   return {
-    token: () => token,
+    token: (sessionId) => tokens.get(htmlMirrorFrameTokenPrefix(sessionId)),
     listen: (callback) => {
       callbacks.add(callback);
       return () => callbacks.delete(callback);
@@ -114,11 +128,14 @@ export class HtmlMirrorFrameSourceSession {
   #sent: { readonly token: string; readonly text: string } | undefined;
   #stopListening: (() => void) | undefined;
   #disposed = false;
+  readonly #sessionId: string;
+  /** The last token of this mirror. */
+  #token: string | undefined;
 
   constructor(private readonly environment: HtmlMirrorFrameSourceSessionEnvironment) {
-    if (!readHtmlMirrorFramePortSessionId(environment.port.name)) {
-      throw new Error('Invalid HTML mirror frame Port.');
-    }
+    const sessionId = readHtmlMirrorFramePortSessionId(environment.port.name);
+    if (!sessionId) throw new Error('Invalid HTML mirror frame Port.');
+    this.#sessionId = sessionId;
     environment.port.onMessage.addListener(this.#onMessage);
     environment.port.onDisconnect.addListener(this.#onDisconnect);
   }
@@ -151,7 +168,11 @@ export class HtmlMirrorFrameSourceSession {
     this.#fidelityPolicy = start.fidelityPolicy;
     const begin = (): void => {
       if (this.#disposed) return;
-      this.#stopListening = this.environment.tokens.listen(() => this.#read());
+      this.#stopListening = this.environment.tokens.listen(() => {
+        // Another mirror's token is none of this one's.
+        const token = this.environment.tokens.token(this.#sessionId);
+        if (token !== undefined && token !== this.#token) this.#read();
+      });
       try {
         this.#observer = this.environment.createMutationObserver(this.#onChange);
         this.#observer.observe(this.environment.document, {
@@ -171,7 +192,10 @@ export class HtmlMirrorFrameSourceSession {
     else begin();
   };
 
-  readonly #onDisconnect = (): void => this.dispose();
+  readonly #onDisconnect = (): void => {
+    acknowledgePortDisconnect();
+    this.dispose();
+  };
 
   readonly #onChange = (): void => this.#schedule(FRAME_READ_DELAY_MS);
 
@@ -189,7 +213,8 @@ export class HtmlMirrorFrameSourceSession {
 
   #read(): void {
     const fidelityPolicy = this.#fidelityPolicy;
-    const token = this.environment.tokens.token();
+    const token = this.environment.tokens.token(this.#sessionId) ?? this.#token;
+    this.#token = token;
     if (this.#disposed || !fidelityPolicy || !token) return;
     const startedAt = this.environment.now();
     this.#lastReadAt = startedAt;

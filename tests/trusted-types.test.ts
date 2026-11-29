@@ -101,20 +101,32 @@ describe('Trusted Types policies (D161)', () => {
     ));
     const trustedTypes = fakeTrustedTypes();
     const imported: string[] = [];
+    const debug: string[] = [];
+    const errors: string[] = [];
     const self = {
       trustedTypes,
       location: { href: `${ORIGIN}/ocr/tesseract/worker/simul-worker.js`, origin: ORIGIN },
+      console: {
+        debug: (note: string) => debug.push(note),
+        error: (note: string) => errors.push(note),
+      },
     };
     runInNewContext(source, {
       self,
       URL,
       TypeError,
       importScripts: (url: string) => {
+        // The engine takes console.error as it loads: its notes on what it
+        // skips in a picture are no errors of the extension (D250).
+        const engineNote = self.console.error;
+        engineNote('Image too small to scale!! (2x36 vs min width of 3)');
         // Chrome asks the default policy for every string here.
         imported.push(trustedTypes.policies.get('default')!.createScriptURL!(url));
       },
     });
     expect(imported).toEqual(['worker.min.js']);
+    expect(errors).toEqual([]);
+    expect(debug).toEqual(['Image too small to scale!! (2x36 vs min width of 3)']);
     const rules = trustedTypes.policies.get('default')!;
     expect(rules.createScriptURL!(`${ORIGIN}/ocr/tesseract/core/tesseract-core-simd-lstm.wasm.js`))
       .toContain('tesseract-core-simd-lstm');

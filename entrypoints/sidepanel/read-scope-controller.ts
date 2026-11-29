@@ -8,7 +8,7 @@ import {
   readPreferenceSafetyPrepareMessage,
   readPreferenceSafetyReleaseMessage,
 } from '../../lib/preference-safety-coordinator';
-import type { CompanionPreferences } from '../../lib/preferences';
+import { DEFAULT_COMPANION_PREFERENCES, type CompanionPreferences } from '../../lib/preferences';
 import {
   PAGE_ONLY_REPLICA_READ_SCOPE,
   REPLICA_READ_SCOPE_KEYS,
@@ -386,7 +386,11 @@ export class ReadScopeController {
     const state = this.#state;
     const prepare = readPreferenceSafetyPrepareMessage(value);
     if (prepare) {
-      state.remoteReadScopeNarrowingGates.prepare(prepare.requestId, prepare.targetReadScope);
+      state.remoteReadScopeNarrowingGates.prepare(
+        prepare.requestId,
+        prepare.targetReadScope,
+        prepare.operation,
+      );
       if (prepare.operation === 'reset') state.localReadScopeNarrowingGates.clear();
       const purge = this.environment.purgeSourceDerivedRuntime(
         prepare.operation === 'reset'
@@ -405,11 +409,20 @@ export class ReadScopeController {
 
     const release = readPreferenceSafetyReleaseMessage(value);
     if (!release) return;
+    const held = replicaReadScopeFingerprint(this.currentReplicaReadScope());
     if (
       release.committed &&
-      state.remoteReadScopeNarrowingGates.authorizeCommittedRelease(release.requestId)
+      state.remoteReadScopeNarrowingGates.authorizeCommittedRelease(
+        release.requestId,
+        committedReplicaReadScope(DEFAULT_COMPANION_PREFERENCES),
+      )
     ) {
       this.releaseSatisfiedGates();
+      // The new settings came before the release, and the mirror was rebuilt
+      // under the ceiling: it is rebuilt without it.
+      if (replicaReadScopeFingerprint(this.currentReplicaReadScope()) !== held) {
+        this.environment.restartReplica();
+      }
     }
   }
 

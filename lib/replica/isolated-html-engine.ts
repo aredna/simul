@@ -1518,6 +1518,11 @@ export class IsolatedHtmlReplicaEngine
     const token = ++this.#recoveryToken;
     this.#recoveryAbort?.abort();
     this.#recoveryAbort = new AbortController();
+    // A copy that was being staged unasked is given up with it, and no longer
+    // holds back the page's answer (D250).
+    this.#recoveryTask = undefined;
+    this.#stagingSequence = undefined;
+    this.#nextCheckpoint = undefined;
     this.#armRecoveryTimer(token);
     this.options.onInfo?.(Object.freeze({
       ...stateInfo('recovery', state, 0, code, metrics, eventRepresentability),

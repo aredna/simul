@@ -524,8 +524,8 @@ page. When the frame changes, the mirror changes too.
 To find which box a frame goes in, the reader in the page sends each frame
 a random token, and nothing else. What the frame's reader reads goes to the
 panel, and never through the page. Simul reads only the page's own frames
-(not a frame inside a frame), at most 12 frames of a page. These frames
-stay as blank boxes of the same size:
+(not a frame inside a frame), at most 12 frames of a page. A hidden frame
+does not count. These frames stay as blank boxes of the same size:
 
 - A frame inside a frame.
 - A frame that the page places outside the flow (fixed or absolute).

@@ -109,6 +109,12 @@ describe('ImageAnalysisPanel', () => {
     expect(root.querySelector('.image-access-grant')).not.toBeNull();
     expect(root.querySelector('.microcopy')?.textContent).toContain('Grant image access only');
 
+    // With alt text off, nothing works without image access (D250).
+    setView({ disabledImageReadingMethodIds: ['accessibility-text'] });
+    panel.render();
+    expect(root.querySelector('.microcopy')?.textContent).toContain('must have image access');
+    setView({ disabledImageReadingMethodIds: [] });
+
     // Without a usable pixel provider there is nothing to grant access for.
     setView({ usablePixelProviderCount: 0 });
     panel.render();

@@ -28,7 +28,7 @@
     "tam",
     "tel"
   ],
-  "totalBytes": 38523110,
+  "totalBytes": 38523562,
   "files": [
     {
       "path": "core/tesseract-core-lstm.wasm.js",
@@ -244,8 +244,8 @@
       "path": "worker/simul-worker.js",
       "role": "worker-entry",
       "source": "repo:tools/tesseract-simul-worker.js",
-      "bytes": 713,
-      "sha256": "01fe5eedd8bfb63714a3f0a9fd12db1aedeaa3810e20fc4ece6af73f9cb70185"
+      "bytes": 1165,
+      "sha256": "4af73b7fcf5c11fe8f187d2f72f4c2ede3abddfb64e638803ab2e88a31cef037"
     },
     {
       "path": "worker/worker.min.js",

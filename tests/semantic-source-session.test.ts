@@ -5874,6 +5874,63 @@ describe('what the semantic scan reads as the tab draws it (D187)', () => {
   });
 });
 
+describe('a record the channel cannot carry (D250)', () => {
+  const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+  it.each([
+    ['a link to a Word file', `<a href="/r.docx" type="${docx}" title="Report">r</a>`, true],
+    ['a role with a line break', '<a href="/x" role="button\n" title="Report">x</a>', true],
+    ['a token list with a line break',
+      '<button autocomplete="off\n" aria-label="Report">x</button>', true],
+    ['an element with an overlong name',
+      `<x-${'a'.repeat(70)} role="button" aria-label="Report">x</x-${'a'.repeat(70)}>`, false],
+  ])('is sent as it can be, or left out, and the rest goes on: %s', (_, markup, sent) => {
+    const { document, window } = parseHTML(
+      `<html><body><button aria-label="Save">S</button>${markup}</body></html>`,
+    );
+    const port = new FakeSemanticPort(
+      createSemanticSourcePortName(identity.sessionId, 'isolated-html'),
+    );
+    const session = createSession(port, document, window);
+    port.emit(createSemanticSourceStart('isolated-html', identity, FULL_VISIBLE_REPLICA_READ_SCOPE));
+    expect(port.messages).toHaveLength(1);
+    const texts = port.messages[0]!.records.map((record) => record.text);
+    expect(texts).toContain('Save');
+    expect(texts.includes('Report')).toBe(sent);
+    session.dispose();
+  });
+
+  it('fits what the page read of its stylesheet links into a full batch', () => {
+    const { document, window } = parseHTML(
+      '<html><head><link rel="stylesheet" href="https://example.test/a.css"></head><body>' +
+      Array.from({ length: 1_300 }, (_, index) =>
+        `<button aria-label="${`Button ${index} `.padEnd(3_400, 'x')}">b</button>`).join('') +
+      '</body></html>',
+    );
+    const hrefs = Array.from({ length: 8 }, (_, index) =>
+      `https://example.test/${String(index).padEnd(2_000, 'x')}.css`);
+    Object.defineProperty(document, 'styleSheets', {
+      configurable: true,
+      value: hrefs.map((href) => ({
+        ownerNode: document.querySelector('link'),
+        href,
+        cssRules: [],
+      })),
+    });
+    const port = new FakeSemanticPort(
+      createSemanticSourcePortName(identity.sessionId, 'isolated-html'),
+    );
+    const session = createSession(port, document, window);
+    port.emit(createSemanticSourceStart('isolated-html', identity, FULL_VISIBLE_REPLICA_READ_SCOPE));
+    expect(port.posted).toHaveLength(1);
+    const batch = port.posted[0]!;
+    expect(batch.records.length).toBeGreaterThan(1_000);
+    expect(batch.records.length).toBeLessThan(1_300);
+    expect(batch.linkedSheets?.hrefs).toEqual(hrefs);
+    session.dispose();
+  });
+});
+
 describe('what the page reads of its stylesheet links (D191)', () => {
   const ack = (port: FakeSemanticPort) => {
     const last = port.messages.at(-1)!;

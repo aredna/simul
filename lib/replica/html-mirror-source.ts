@@ -92,6 +92,7 @@ import {
 } from './html-mirror-limits';
 import { applySourcePrivacyFiltersOff } from './source-privacy-mode';
 import { createReplicaIdentity } from './replica-identity';
+import { acknowledgePortDisconnect } from '../port-disconnect';
 import { minimizeConnectedComposedTargets } from './composed-targets';
 import {
   beginSourceHeldAnimationPass,
@@ -162,6 +163,7 @@ import { StableSignatureTracker } from './stable-signature-tracker';
 import { sourceMutationMayChangeCurrentValue } from './source-mutation-filter';
 import {
   HTML_MIRROR_FRAME_TOKEN_KEY,
+  createHtmlMirrorFrameToken,
   readHtmlMirrorFrameControllerMessage,
   readHtmlMirrorFramePortSessionId,
   type HtmlMirrorFrameControllerMessage,
@@ -775,6 +777,8 @@ const MAX_FULL_SIGNATURE_CHARACTERS_PER_SHEET = 256 * 1024;
 const MAX_SHALLOW_SIGNATURE_RULE_CHARACTERS = 4_096;
 const SHAPE_SIGNATURE_SHEETS = new WeakSet<CSSStyleSheet>();
 /** Elements read again when the resource they name has loaded or failed. */
+/** Left-out elements that draw nothing, shown or hidden: `noscript` where scripts run. */
+const UNDRAWN_LEFT_OUT_TAGS: ReadonlySet<string> = new Set(['noscript', 'script', 'template']);
 const CAPTURED_RESOURCE_ELEMENTS: ReadonlySet<string> = new Set(['img', 'link']);
 const MAX_MIRRORED_IMAGE_CANDIDATES = 4_000;
 const MAX_IMAGE_EVENT_ROOTS = 4_000;
@@ -1466,11 +1470,7 @@ export class HtmlMirrorSourceSession {
     this.#disposed = true;
     // A read in slices that is running stops at its next turn (D163).
     this.#checkpointRead = undefined;
-    installHtmlMirrorFrameInsetReader(
-      this.environment.document,
-      undefined,
-      this.#frameInset,
-    );
+    installHtmlMirrorFrameInsetReader(this.#slotReadings, undefined);
     this.environment.clearTimer(this.#framesWantedTimer);
     this.#frames.clear();
     this.environment.port.onMessage.removeListener(this.#onMessage);
@@ -1698,7 +1698,10 @@ export class HtmlMirrorSourceSession {
     this.#postCheckpoint();
   };
 
-  readonly #onDisconnect = (): void => this.dispose(false);
+  readonly #onDisconnect = (): void => {
+    acknowledgePortDisconnect();
+    this.dispose(false);
+  };
 
   #start(
     identity: ReplicaDocumentIdentity,
@@ -1711,7 +1714,7 @@ export class HtmlMirrorSourceSession {
     }
     this.#identity = identity;
     this.#fidelityPolicy = fidelityPolicy;
-    installHtmlMirrorFrameInsetReader(this.environment.document, this.#frameInset);
+    installHtmlMirrorFrameInsetReader(this.#slotReadings, this.#frameInset);
     try {
       this.#observer = this.environment.createMutationObserver(
         (records) => this.#onMutations(records),
@@ -2143,6 +2146,7 @@ export class HtmlMirrorSourceSession {
           fidelityPolicy,
           controlledContent: policy,
           now,
+          frameInset: this.#frameInset,
         },
       ));
       checkpoint = graph && createHtmlMirrorCheckpoint(
@@ -3150,6 +3154,7 @@ export class HtmlMirrorSourceSession {
       if (taken >= MAX_HELD_ANIMATION_CHANGES) break;
       this.#heldChanged.delete(element);
       taken += 1;
+      if (this.#queueOpaqueAgain(element)) continue;
       this.#heldAnimationTargets.add(element);
       this.#queuePending(this.#pendingAttributes, element);
     }
@@ -3734,6 +3739,7 @@ export class HtmlMirrorSourceSession {
    * patch: what changed changes how its children are read (D180).
    */
   #queueReadWithChildren(element: Element): void {
+    if (this.#queueOpaqueAgain(element)) return;
     this.#queuePending(this.#pendingChildren, element);
     this.#queuePending(this.#pendingAttributes, element);
     if (this.#pendingAttributes.has(element)) this.#readWithChildren.add(element);
@@ -5260,6 +5266,18 @@ export class HtmlMirrorSourceSession {
     }
   }
 
+  /**
+   * An element the mirror holds an opaque placeholder of (a frame, an audio
+   * player, a credential field): no patch of its own can be made, and one
+   * that was asked for stopped the stream (D250). Where the placeholder has
+   * a box it is sent again in its parent's list, as a frame is.
+   */
+  #queueOpaqueAgain(target: Element): boolean {
+    if (!this.#mirroredOpaqueSecrets.has(target)) return false;
+    if (!UNDRAWN_LEFT_OUT_TAGS.has(sourceLocalName(target))) this.#sendFrameAgain(target);
+    return true;
+  }
+
   /** An element shown or hidden: it and what it holds are read again. */
   #queueVisibilityTarget(target: Element): void {
     if (target === sourceProperty(this.environment.document, 'documentElement')) {
@@ -5268,6 +5286,7 @@ export class HtmlMirrorSourceSession {
       this.#signalShadowReconciliation();
       return;
     }
+    if (this.#queueOpaqueAgain(target)) return;
     this.#queueReadWithChildren(target);
     // The mirror holds what the box draws: what reads otherwise travels
     // (D222).
@@ -5726,6 +5745,8 @@ export class HtmlMirrorSourceSession {
         if (
           node.kind === 'element' && (
             node.opaquePlaceholder === true ||
+            // A frame drawn in its box (D246): as one that is blank.
+            sourceLocalName(source) === 'iframe' ||
             (node.tagName === 'input' && this.#secretClassifier().isSecret(source))
           )
         ) {
@@ -6725,12 +6746,15 @@ export class HtmlMirrorSourceSession {
         }
         if (this.#frames.size >= MAX_TRACKED_SOURCE_FRAMES) return undefined;
       }
-      const token = crypto.randomUUID();
+      const token = createHtmlMirrorFrameToken(this.#identity.sessionId);
       entry = { element: new WeakRef(element) };
       this.#frameTokens.set(element, token);
       this.#frames.set(token, entry);
-      // A new frame: the panel is asked again, from the first wait.
+      // A new frame: the panel is asked again, from the first wait, and not
+      // at the end of a long one that runs for another frame (D250).
       this.#framesWantedAsks = 0;
+      this.environment.clearTimer(this.#framesWantedTimer);
+      this.#framesWantedTimer = undefined;
     }
     if (!entry.graph) this.#askForFrames();
     entry.readText = entry.text;
@@ -7401,6 +7425,7 @@ function emittedElementSignature(
     | 'resolvedStyleSheetText'
     | 'customElementDefined'
     | 'assignedNodeIds'
+    | 'heldBox'
   >,
 ): string {
   const controlText = element.controlText;
@@ -7420,6 +7445,7 @@ function emittedElementSignature(
     element.resolvedStyleSheetText ?? null,
     element.customElementDefined === true,
     element.assignedNodeIds ?? null,
+    element.heldBox ?? null,
   ]);
 }
 

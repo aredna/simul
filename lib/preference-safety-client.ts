@@ -1,3 +1,4 @@
+import { acknowledgePortDisconnect } from './port-disconnect';
 import {
   PREFERENCE_SAFETY_PROTOCOL_VERSION,
   readPreferenceSafetyReadyMessage,
@@ -109,7 +110,10 @@ export class PreferenceSafetyClient {
 
     const listeners: PortListeners = {
       message: (message) => this.#receive(port, generation, message),
-      disconnect: () => this.#disconnect(port, generation),
+      disconnect: () => {
+        acknowledgePortDisconnect();
+        this.#disconnect(port, generation);
+      },
     };
     this.#port = port;
     this.#listeners = listeners;

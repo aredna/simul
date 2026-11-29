@@ -4,6 +4,7 @@ import {
   sourceDocumentIdentity,
 } from '../replica/source-identity';
 import { createReplicaIdentity } from '../replica/replica-identity';
+import { acknowledgePortDisconnect } from '../port-disconnect';
 import type { SourceImageChange, SourceImageDescriptor } from './contracts';
 import {
   createImageSourcePortName,
@@ -453,6 +454,7 @@ class ChromeImageSourceLease implements ImageSourceLease {
   };
 
   readonly #onDisconnect = (): void => {
+    acknowledgePortDisconnect();
     this.disposeWithError(
       new ImageSourceUnavailableError('Image source disconnected.'),
       false,

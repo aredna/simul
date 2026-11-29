@@ -258,7 +258,15 @@ export class PreferenceCoordinator {
         return result(current, false, 'stale-read-scope');
       }
       const preferences = await this.saveNext(
-        withReadSettings(current, command.patch),
+        withReadSettings(current, {
+          ...command.patch,
+          // The public edition has no setup screen: a chosen profile counts
+          // from when it is saved, also where an older build left the setup
+          // unfinished and the default was read instead (D250).
+          ...(this.edition === 'public' && command.patch.replicaReadScope
+            ? { readScopeSetupVersion: REPLICA_READ_SCOPE_SETUP_VERSION }
+            : {}),
+        }),
       );
       return result(preferences, true);
     }
@@ -544,13 +552,19 @@ export class PreferenceCoordinator {
     // that dependent intent only while image translation owns the canonical
     // grant (its explicit disable flow materializes exact grants first) or
     // while a broad grant the user made outside Simul is in force (Simul
-    // never releases it, so it cannot prove exact grants either). Otherwise
+    // never releases it, so it cannot prove exact grants either), or while
+    // the grant is the manifest's own (D166), which no flow releases: with
+    // it, turning image text off dropped every saved site (D250). Otherwise
     // getAll() is the only proof a site grant remains.
     const userBroadCoverage = hasCanonicalGlobalGrant &&
       ALL_SITES_PERMISSION_ORIGINS.every((origin) => !owned.has(origin));
+    const required = new Set(this.adapter.requiredOrigins?.() ?? []);
+    const requiredBroadCoverage = hasCanonicalGlobalGrant &&
+      ALL_SITES_PERMISSION_ORIGINS.every((origin) => required.has(origin));
     const broadCoverage =
       (preferences.imageTranslationEnabled && hasCanonicalGlobalGrant) ||
-      userBroadCoverage;
+      userBroadCoverage ||
+      requiredBroadCoverage;
     const grants = preferences.autoTranslateOrigins.map((origin) => {
       const origins = permissionOriginsForMode('site', origin);
       return origins.length > 0 && (

@@ -5,6 +5,7 @@ import {
   type ReplicaReadScope,
 } from './replica/read-scope-policy';
 import { settle } from './settle';
+import { acknowledgePortDisconnect } from './port-disconnect';
 
 export const PREFERENCE_SAFETY_PORT_NAME = 'simul:preference-safety-v1';
 export const PREFERENCE_SAFETY_PROTOCOL_VERSION = 1;
@@ -157,7 +158,10 @@ export class PreferenceSafetyCoordinator {
     }
     const listeners: PortListeners = {
       message: (message) => this.receive(port, message),
-      disconnect: () => this.disconnect(port),
+      disconnect: () => {
+        acknowledgePortDisconnect();
+        this.disconnect(port);
+      },
     };
     this.#ports.add(port);
     this.#listeners.set(port, listeners);
@@ -242,23 +246,40 @@ export class PreferenceSafetyCoordinator {
     if (active.timeout !== undefined) clearTimeout(active.timeout);
     let releaseAsCommitted = committed;
     let persistenceError: Error | undefined;
+    /** Resets that failed before this committed one, which does what they asked. */
+    const earlierResets: PreferenceSafetyPrepareMessage[] = [];
     if (committed) {
       this.#unresolvedCeilings.delete(ticket.requestId);
+      if (active.message.operation === 'reset') {
+        for (const [requestId, failed] of this.#unresolvedCeilings) {
+          if (failed.operation !== 'reset') continue;
+          this.#unresolvedCeilings.delete(requestId);
+          earlierResets.push(failed);
+        }
+      }
       try {
         await this.persistJournal();
       } catch {
         this.#unresolvedCeilings.set(ticket.requestId, active.message);
+        for (const failed of earlierResets.splice(0)) {
+          this.#unresolvedCeilings.set(failed.requestId, failed);
+        }
         releaseAsCommitted = false;
         persistenceError = new Error('preference-safety-journal-unavailable');
       }
     }
-    for (const port of this.#ports) {
-      this.postMessage(port, {
-        kind: 'simul:preference-safety-v1:release',
-        version: PREFERENCE_SAFETY_PROTOCOL_VERSION,
-        requestId: ticket.requestId,
-        committed: releaseAsCommitted,
-      } satisfies PreferenceSafetyReleaseMessage);
+    for (const requestId of [
+      ticket.requestId,
+      ...earlierResets.map((failed) => failed.requestId),
+    ]) {
+      for (const port of this.#ports) {
+        this.postMessage(port, {
+          kind: 'simul:preference-safety-v1:release',
+          version: PREFERENCE_SAFETY_PROTOCOL_VERSION,
+          requestId,
+          committed: releaseAsCommitted,
+        } satisfies PreferenceSafetyReleaseMessage);
+      }
     }
     this.#active = undefined;
     if (persistenceError) throw persistenceError;

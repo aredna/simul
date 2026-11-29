@@ -1,4 +1,5 @@
 import type { PdfPagePoints, PdfReadingPosition } from '../../lib/pdf/pdf-layout';
+import { acknowledgePortDisconnect } from '../../lib/port-disconnect';
 import {
   createPdfViewerPortName,
   readPdfViewerPortMessage,
@@ -499,7 +500,10 @@ export async function connectChromePdfViewer(
   });
   return {
     onMessage: (listener) => port.onMessage.addListener((message: unknown) => listener(message)),
-    onDisconnect: (listener) => port.onDisconnect.addListener(() => listener()),
+    onDisconnect: (listener) => port.onDisconnect.addListener(() => {
+      acknowledgePortDisconnect();
+      listener();
+    }),
     disconnect: () => port.disconnect(),
   };
 }

@@ -107,7 +107,10 @@ export class SurfaceSwitcher {
       } catch {
         preferenceSaveFailed = true;
       }
-      const closed = await this.#closeNativeSidePanel(identity.windowId);
+      // This panel's own window: a pinned tab may have moved to another one.
+      const closed = await this.#closeNativeSidePanel(
+        this.#state.panelWindowId ?? identity.windowId,
+      );
       if (!closed || preferenceSaveFailed) {
         setStatus(
           !closed

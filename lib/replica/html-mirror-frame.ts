@@ -160,13 +160,37 @@ export function isFrameToken(value: unknown): value is string {
 }
 
 /**
+ * The first digits of the tokens of one mirror's frames: a frame's reader
+ * takes the token of its own mirror, where two mirrors show one tab (D250).
+ */
+export function htmlMirrorFrameTokenPrefix(sessionId: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < sessionId.length; index += 1) {
+    hash = Math.imul(hash ^ sessionId.charCodeAt(index), 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * A new token. Random values, and not `crypto.randomUUID()`: a page that is
+ * not secure (`http:`) does not have that one (D250).
+ */
+export function createHtmlMirrorFrameToken(sessionId: string): string {
+  const random = crypto.getRandomValues(new Uint8Array(12));
+  return htmlMirrorFrameTokenPrefix(sessionId) +
+    [...random].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
  * Whether the frame this runs in is one of the page's own frames, the
- * frames whose box the page's reader holds. Injected on its own by the
- * panel: it references nothing outside its body.
+ * frames whose box the page's reader holds, and has a size to draw: a frame
+ * that is hidden, or a point, does not use up one of the dozen (D250).
+ * Injected on its own by the panel: it references nothing outside its body.
  */
 export function probeHtmlMirrorChildFrame(): boolean {
   try {
-    return window.top !== window && window.parent === window.top;
+    return window.top !== window && window.parent === window.top &&
+      window.innerWidth > 1 && window.innerHeight > 1;
   } catch {
     return false;
   }

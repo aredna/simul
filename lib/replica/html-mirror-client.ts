@@ -26,6 +26,7 @@ import {
 } from './html-mirror-limits';
 import { createReplicaIdentity } from './replica-identity';
 import { isHtmlMirrorFramesWanted } from './html-mirror-frame';
+import { acknowledgePortDisconnect } from '../port-disconnect';
 import { HtmlMirrorFrameRelay } from './html-mirror-frame-relay';
 import type { SelectableReplicaFidelityPolicy } from './fidelity-policy';
 
@@ -370,6 +371,7 @@ class ChromeHtmlMirrorStreamLease implements HtmlMirrorStreamLease {
   };
 
   readonly #onDisconnect = (): void => {
+    acknowledgePortDisconnect();
     this.#fail(new Error('HTML mirror source disconnected.'), false);
   };
 
