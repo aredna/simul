@@ -109,6 +109,9 @@ const NO_SPACE_SCRIPT =
   '\\u3000-\\u303f\\uff00-\\uff9f\\uffe0-\\uffef]';
 const ENDS_NO_SPACE_SCRIPT = new RegExp(`${NO_SPACE_SCRIPT}$`, 'u');
 const STARTS_NO_SPACE_SCRIPT = new RegExp(`^${NO_SPACE_SCRIPT}`, 'u');
+// Characters a full-width font draws.
+const FULL_WIDTH =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}\p{Script=Hangul}\u3000-\u303f\uff01-\uff60\uffe0-\uffe6]/u;
 const LINE_END_HYPHEN = /\p{L}[-‐­]$/u;
 const STARTS_LOWERCASE = /^\p{Ll}/u;
 
@@ -696,7 +699,10 @@ function toBlock(
     ),
     fontSize,
     lineHeight,
-    fontFamily: genericFamily(styles[fontId]?.fontFamily),
+    fontFamily: genericFamily(
+      styles[fontId]?.fontFamily,
+      runs.filter((run) => run.fontId === fontId).map((run) => run.text).join(''),
+    ),
     fontId,
     align: align ?? lineAlign(lines[0]!, fontSize, mostlyRtl(lines), page),
     // A piece joins no other line, so its block is that one line.
@@ -775,8 +781,14 @@ export function joinLines(before: string, next: string): string {
   return `${before} ${next}`;
 }
 
-function genericFamily(family: string | undefined): PdfFontFamily {
-  return family === 'serif' || family === 'monospace' ? family : 'sans-serif';
+/**
+ * pdf.js calls every font whose glyphs have one width monospaced, so also
+ * the Japanese, Chinese and Korean ones, whose glyphs are all as wide as
+ * they are high. Those are text fonts, not code fonts (D252).
+ */
+function genericFamily(family: string | undefined, text: string): PdfFontFamily {
+  if (family === 'monospace') return FULL_WIDTH.test(text) ? 'sans-serif' : 'monospace';
+  return family === 'serif' ? 'serif' : 'sans-serif';
 }
 
 /** The size of the runs holding the most characters. */

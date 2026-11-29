@@ -135,11 +135,27 @@ describe('pdfTextBlocks on real PDFs', () => {
   it('reads CJK and symbol text from embedded CMaps and standard fonts', async () => {
     const { blocks } = await blocksOf('resources.pdf');
     expect(blocks.map((block) => block.text)).toEqual(['日本語', 'αβγ', '34']);
-    expect(blocks[0]?.fontFamily).toBe('monospace');
+    // pdf.js reports the Japanese font, all of one width, as monospaced.
+    expect(blocks[0]?.fontFamily).toBe('sans-serif');
   });
 });
 
 describe('pdfTextBlocks rules', () => {
+  it.each([
+    ['Japanese', '山の天気は変わりやすい', 'sans-serif'],
+    ['Chinese', '天气预报', 'sans-serif'],
+    ['Korean', '날씨는', 'sans-serif'],
+    ['punctuation of a full-width font', '「」、。', 'sans-serif'],
+    ['full-width digits', '１２３', 'sans-serif'],
+    ['code', 'const a = 1;', 'monospace'],
+    ['Greek code', 'αβγ', 'monospace'],
+  ])('takes a font of one glyph width for a code font only outside full-width text: %s (D252)', (_name, text, family) => {
+    const blocks = pdfTextBlocks(content([item(text, 50, 500)], {
+      f1: { fontFamily: 'monospace', ascent: 0.8, descent: -0.2, vertical: false },
+    }), PAGE_TRANSFORM);
+    expect(blocks[0]?.fontFamily).toBe(family);
+  });
+
   it('starts a block at a list marker', () => {
     const blocks = pdfTextBlocks(content([
       item('Things to bring:', 50, 500, { eol: true }),

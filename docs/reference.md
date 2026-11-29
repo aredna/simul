@@ -455,6 +455,16 @@ The public edition does not use a value set in the dev edition.
 Reading and acting are separate contracts. Wider readable-content settings
 never make the mirror interactive.
 
+Simul asks before it reads. The first time that the panel opens, it shows
+only what Simul reads, how Simul uses the data, a link to the privacy
+policy, and 1 button. The code of the panel is not loaded until you select
+**Agree and start**. Thus, before that, Simul adds no script to a page,
+takes no picture of a tab, opens no PDF and makes no request. The Esc key
+and a click outside the text do not answer. The agreement is stored on the
+computer, for all panels. **Reset all extension settings** keeps it. The
+stored agreement has the version of the text. When the text has a new
+version, Simul asks again.
+
 Simul starts at **Full visible**, without a setup question: the mirror
 shows what the page shows. To make it narrower, use **Read profile** in
 Options. The Page-only, Standard, and Full visible profiles (and, in the dev

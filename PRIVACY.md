@@ -1,11 +1,18 @@
 # Simul privacy policy
 
-Last updated: 2026-11-23
+Last updated: 2026-11-29
 
 Simul is a Chrome extension. It shows a translated copy of the web page or
 PDF that you read. It operates on your computer. It has no server, no
 account, no analytics and no advertisements. It sends nothing to its
 developer.
+
+## Your agreement
+
+When you open the panel of Simul for the first time, Simul tells you what it
+reads and how it uses the data. Simul reads no page and no PDF until you
+select **Agree and start**. If you do not agree, close the panel. If Simul
+starts to read more data or to use the data differently, it asks you again.
 
 ## What Simul reads
 
@@ -32,6 +39,10 @@ open (see "Site access" below):
 - **Pictures for image text:** when you start image text, Simul takes a
   picture of the visible part of the tab. It keeps only the parts with
   images, and it reads the text in them.
+- **A picture for the page number of a PDF:** when Simul does not know which
+  page the PDF viewer of Chrome shows, it takes a picture of the visible part
+  of the tab. It keeps only the page number and the number of pages from the
+  toolbar of the viewer. It does not use the part below the toolbar.
 - **PDFs** that you open in Chrome or select from your computer.
 
 ## Where Simul keeps the data
@@ -39,8 +50,9 @@ open (see "Site access" below):
 - The data that Simul reads is in the memory of the panel while the panel is
   open.
 - Chrome saves your settings on your computer: languages, zoom, read profile
-  and the sites for automatic translation. Chrome does not sync them.
-- Pictures of images are in the temporary storage of the extension until
+  and the sites for automatic translation. Chrome also saves your agreement.
+  Chrome does not sync them.
+- Pictures of images and of a page number are in the temporary storage of the extension until
   Simul reads them. After a maximum of 2 minutes, Simul deletes them.
 
 ## What goes from your computer
@@ -91,8 +103,8 @@ access back.
 ## How to delete your data
 
 To delete your settings, select **Reset all extension settings** in the
-Options of Simul. When you remove Simul from Chrome, Chrome deletes all the
-data that Simul stored.
+Options of Simul. This keeps your agreement. When you remove Simul from
+Chrome, Chrome deletes all the data that Simul stored.
 
 ## Chrome Web Store User Data Policy
 

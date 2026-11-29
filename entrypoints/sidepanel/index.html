@@ -122,6 +122,39 @@
     <p id="status-announcer" class="visually-hidden" role="status" aria-live="polite"></p>
 
     <!--
+      What Simul reads, and the agreement to it (D251). The panel is not
+      loaded before it (boot.ts). Raise DATA_USE_CONSENT_VERSION
+      (lib/data-use-consent.ts) when this text says something new.
+    -->
+    <dialog
+      id="data-use-consent"
+      class="setup-dialog consent-dialog"
+      closedby="none"
+      aria-labelledby="data-use-consent-title"
+    >
+      <div class="setup-dialog__card">
+        <h1 id="data-use-consent-title" tabindex="-1" autofocus data-ui-label="Before you start">Before you start</h1>
+        <p data-ui-label="Simul shows a translated mirror of the page or PDF in your tab. To make the mirror, Simul reads this data when its panel is open:">Simul shows a translated mirror of the page or PDF in your tab. To make the mirror, Simul reads this data when its panel is open:</p>
+        <ul>
+          <li data-ui-label="The text, images and layout of the page. This includes the frames in the page, the content of form fields, and personal data or messages that the page shows.">The text, images and layout of the page. This includes the frames in the page, the content of form fields, and personal data or messages that the page shows.</li>
+          <li data-ui-label="The address of the tab. If you select automatic translation for a site, Simul saves the address of that site.">The address of the tab. If you select automatic translation for a site, Simul saves the address of that site.</li>
+          <li data-ui-label="Your clicks, keys, focus and scroll movements on the page, to keep the mirror the same as the page. Simul does not record your keystrokes.">Your clicks, keys, focus and scroll movements on the page, to keep the mirror the same as the page. Simul does not record your keystrokes.</li>
+          <li data-ui-label="Pictures of the visible part of the tab, to read the text in images and the page number of a PDF.">Pictures of the visible part of the tab, to read the text in images and the page number of a PDF.</li>
+        </ul>
+        <p data-ui-label="Simul does not read passwords, payment-card numbers or one-time codes.">Simul does not read passwords, payment-card numbers or one-time codes.</p>
+        <p data-ui-label="Simul uses this data only to show and translate what you read. It does this on your computer. It does not send the data to its developer or to a different company.">Simul uses this data only to show and translate what you read. It does this on your computer. It does not send the data to its developer or to a different company.</p>
+        <p data-ui-label="To show the mirror, Simul can load images, styles, fonts and PDFs again from their addresses. Chrome can download language packs.">To show the mirror, Simul can load images, styles, fonts and PDFs again from their addresses. Chrome can download language packs.</p>
+        <p><a class="privacy-link" href="https://github.com/aredna/simul/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" data-ui-label="Read the privacy policy">Read the privacy policy</a></p>
+        <div class="consent-dialog__actions">
+          <p data-ui-label="Simul reads nothing until you agree. If you do not agree, close this panel.">Simul reads nothing until you agree. If you do not agree, close this panel.</p>
+          <div class="action-row">
+            <button id="agree-data-use" class="primary" type="button" data-ui-label="Agree and start">Agree and start</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!--
       data-edition="dev" / "public": only that edition keeps the element.
       data-public-move="slot": the public edition moves the element into the
       public-only slot with that id. See lib/edition-markup.ts.
@@ -369,6 +402,7 @@
       <p id="placement-guidance" class="microcopy" data-ui-label="Chrome places native side panels globally. For a detached window, use the ↗ button." hidden>
         Chrome places native side panels globally. For a detached window, use the ↗ button.
       </p>
+      <p class="microcopy"><a class="privacy-link" href="https://github.com/aredna/simul/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" data-ui-label="Privacy policy">Privacy policy</a></p>
     </section>
 
     <section
@@ -448,6 +482,6 @@
       >
     </main>
 
-    <script type="module" src="./main.ts"></script>
+    <script type="module" src="./boot.ts"></script>
   </body>
 </html>

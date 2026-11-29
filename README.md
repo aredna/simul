@@ -50,9 +50,10 @@ To update Simul:
 
 1. Open a web page or a PDF.
 2. Select the Simul icon.
-3. Select the **To** language.
-4. Select **Translate page**.
-5. To translate text in images, select **OCR**.
+3. The first time, read what Simul reads. Then select **Agree and start**.
+4. Select the **To** language.
+5. Select **Translate page**.
+6. To translate text in images, select **OCR**.
 
 The mirror follows the page when you scroll and zoom the page.
 

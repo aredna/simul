@@ -796,6 +796,8 @@ function assertReplicaRuntimeMarkers(executableTextByPath, filePaths) {
     );
   }
   const sidepanelText = executableTextByPath.get('sidepanel.html');
+  // The page's own script only asks for the agreement and then loads the
+  // panel (D251), so the scripts it loads count as the page's.
   const sidepanelScripts = sidepanelText
     ? discoverHtmlResourceReferences('sidepanel.html', sidepanelText)
         .map((reference) =>
@@ -803,6 +805,15 @@ function assertReplicaRuntimeMarkers(executableTextByPath, filePaths) {
         )
         .filter((reference) => /\.m?js$/iu.test(reference))
     : [];
+  for (let index = 0; index < sidepanelScripts.length; index += 1) {
+    const script = sidepanelScripts[index];
+    const text = executableTextByPath.get(script);
+    if (text === undefined) continue;
+    for (const reference of discoverJavaScriptModuleReferences(text)) {
+      const loaded = assertReferenceExists(script, reference, filePaths);
+      if (loaded && !sidepanelScripts.includes(loaded)) sidepanelScripts.push(loaded);
+    }
+  }
   if (
     sidepanelScripts.length === 0 ||
     !sidepanelScripts.some((script) => {
@@ -2236,7 +2247,27 @@ function assertNoSecretContent(relativePath, contents) {
   }
 }
 
-function assertNoRemoteExecutableReference(relativePath, text) {
+/**
+ * The addresses an extension page may link to: a plain `<a>` opens a tab of
+ * the reader's own and loads nothing into the page. Anything else with a
+ * remote address, and any other link, is refused.
+ */
+const APPROVED_EXTERNAL_LINKS = Object.freeze([
+  'https://github.com/aredna/simul/blob/main/PRIVACY.md',
+]);
+
+function withoutApprovedExternalLinks(html) {
+  return html.replace(/<a\s[^>]*>/giu, (tag) =>
+    APPROVED_EXTERNAL_LINKS.reduce(
+      (rest, address) => rest.replace(` href="${address}"`, ''),
+      tag,
+    ));
+}
+
+function assertNoRemoteExecutableReference(relativePath, source) {
+  const text = /\.html?$/iu.test(relativePath)
+    ? withoutApprovedExternalLinks(source)
+    : source;
   const patterns = [
     /<script\b[^>]*\bsrc\s*=\s*["'`]\s*(?:https?:)?\/\//iu,
     /\bimport\s*["'`]\s*(?:https?:)?\/\//iu,

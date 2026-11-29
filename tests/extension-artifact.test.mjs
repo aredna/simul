@@ -448,6 +448,26 @@ describe('validateArtifact', () => {
     );
   });
 
+  it('lets a page link to the privacy policy, and to nothing else remote', async () => {
+    const policy = 'https://github.com/aredna/simul/blob/main/PRIVACY.md';
+    const validate = async (html) => {
+      const artifact = await createTemporaryArtifact();
+      await writeFile(path.join(artifact, 'popup.html'), html);
+      return validateArtifact(artifact);
+    };
+    await expect(validate(`<a class="x" href="${policy}" target="_blank">Privacy</a>`))
+      .resolves.toBeDefined();
+    for (const html of [
+      `<a href="https://example.com/">other</a>`,
+      `<a href="${policy}?more">not the same address</a>`,
+      `<link rel="stylesheet" href="${policy}">`,
+      `<script src="${policy}"></script>`,
+      `<area href="${policy}">`,
+    ]) {
+      await expect(validate(html), html).rejects.toThrow('Remote executable code reference');
+    }
+  });
+
   it('requires the packaged isolated mirror and local runtime markers', async () => {
     const missingMirror = await createTemporaryArtifact();
     await rm(path.join(missingMirror, REQUIRED_UNLISTED_BUNDLES[0]));
@@ -908,8 +928,8 @@ describe('disabled OCR production profile', () => {
 
     expect(validation.ocrEnabled).toBe(false);
     expect(validation.pdfjs).toBe(true);
-    expect(validation.manifest.version).toBe('0.7.1');
-    expect(validation.manifest.version_name).toBe('0.7.1 beta');
+    expect(validation.manifest.version).toBe('0.7.2');
+    expect(validation.manifest.version_name).toBe('0.7.2 beta');
     expect(validation.manifest.permissions).toEqual(APPROVED_PERMISSIONS);
     expect(validation.manifest.content_security_policy).toEqual({
       extension_pages: APPROVED_EXTENSION_PAGE_CSP,
@@ -1330,7 +1350,7 @@ describe('public and dev editions', () => {
     const publicManifest = JSON.parse(
       await readFile('dist/chrome-unpacked/manifest.json', 'utf8'),
     );
-    expect(publicManifest.version_name).toBe('0.7.1 beta');
+    expect(publicManifest.version_name).toBe('0.7.2 beta');
 
     const publicHtml = await readFile('dist/chrome-unpacked/sidepanel.html', 'utf8');
     for (const marker of PUBLIC_EDITION_FORBIDDEN_MARKERS) {
@@ -1356,7 +1376,7 @@ describe('public and dev editions', () => {
       const devManifest = JSON.parse(
         await readFile('dist/chrome-dev/manifest.json', 'utf8'),
       );
-      expect(devManifest.version_name).toBe('0.7.1 beta dev');
+      expect(devManifest.version_name).toBe('0.7.2 beta dev');
       expect(devManifest.permissions).toEqual(publicManifest.permissions);
       expect(devManifest.host_permissions)
         .toEqual(publicManifest.host_permissions);

@@ -78,6 +78,7 @@ button:disabled { cursor: not-allowed; opacity: .52; }
 button:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
+a:focus-visible,
 input:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
 
 select { cursor: pointer; }
@@ -265,6 +266,21 @@ select { cursor: pointer; }
 .setup-reset-cleanup[hidden] { display: none; }
 .setup-reset-cleanup h2 { margin: 0 0 4px; font-size: .75rem; }
 .setup-reset-cleanup p { margin: 0 0 8px; color: var(--muted); font-size: .625rem; line-height: 1.4; }
+
+/* What Simul reads, and the agreement to it (D251). */
+.consent-dialog:modal { overscroll-behavior: contain; }
+.consent-dialog::backdrop { overflow: hidden; background: var(--app-background); overscroll-behavior: contain; }
+.consent-dialog .setup-dialog__card { padding-bottom: 0; box-shadow: none; }
+.consent-dialog .setup-dialog__card > h1:focus { outline: none; }
+.consent-dialog p,
+.consent-dialog li { margin: 0 0 10px; color: var(--text); font-size: .8125rem; line-height: 1.45; }
+.consent-dialog ul { margin: 0 0 10px; padding-inline-start: 18px; }
+.consent-dialog li { margin-bottom: 6px; }
+/* The button is in sight however short the panel is. */
+.consent-dialog__actions { position: sticky; bottom: 0; padding: 10px 0 14px; border-top: 1px solid var(--line); background: var(--surface); }
+.consent-dialog__actions p { margin: 0; font-weight: 650; }
+.consent-dialog__actions .action-row { margin-top: 10px; }
+.privacy-link { color: var(--accent-text); }
 
 .reset-settings-dialog {
   width: min(430px, calc(100% - 32px));
@@ -567,6 +583,7 @@ progress { width: 100%; height: 7px; accent-color: var(--green); }
   button:focus-visible,
   select:focus-visible,
   textarea:focus-visible,
+  a:focus-visible,
   input:focus-visible { outline-color: rgb(123 217 170 / 75%); }
 }
 

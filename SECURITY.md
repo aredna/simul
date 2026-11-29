@@ -27,6 +27,7 @@ The primary security boundaries of Simul are:
 - The mirror does not execute scripts.
 - Private and editable controls are masked.
 - There is no executable code from remote locations.
-- Simul reads a page only while the panel shows that page.
+- Simul reads a page only after you agree to what it reads, and only while
+  the panel shows that page.
 - Simul parses data within fixed limits.
 - Diagnostics do not contain page content.
