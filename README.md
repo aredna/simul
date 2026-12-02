@@ -69,9 +69,9 @@ translate this PDF, do one of these steps:
 
 ## Privacy
 
-Simul has no server, no account and no analytics. [PRIVACY.md](PRIVACY.md)
-tells you what Simul reads, where Simul keeps it, and which requests go on
-the network.
+Simul has no server, no account and no analytics. The
+[privacy policy](https://pococo.ai/privacy/#simul) tells you what Simul
+reads, where Simul keeps it, and which requests go on the network.
 
 ## License
 

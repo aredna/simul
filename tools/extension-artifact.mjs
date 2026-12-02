@@ -2253,7 +2253,7 @@ function assertNoSecretContent(relativePath, contents) {
  * remote address, and any other link, is refused.
  */
 const APPROVED_EXTERNAL_LINKS = Object.freeze([
-  'https://github.com/aredna/simul/blob/main/PRIVACY.md',
+  'https://pococo.ai/privacy/#simul',
 ]);
 
 function withoutApprovedExternalLinks(html) {
